@@ -1,0 +1,15 @@
+   # Too big for Git
+   ai/datasets/
+   *.pt
+   *.zip
+
+   # Secrets
+   .env
+
+   # Python
+   __pycache__/
+   .venv/
+
+   # Flutter
+   **/build/
+   **/.dart_tool/
