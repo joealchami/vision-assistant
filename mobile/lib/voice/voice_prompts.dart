@@ -1,0 +1,236 @@
+/// Everything the app says out loud, in English, Arabic and French.
+///
+/// Each prompt has an ID shared with the AI server and the dashboard.
+/// Text in {braces} is filled in with [VoicePrompts.get].
+///
+/// Example:
+///   VoicePrompts.get(PromptId.watchingStarted, AppLanguage.fr, {'name': 'Mira'});
+enum AppLanguage { en, ar, fr }
+
+extension AppLanguageCode on AppLanguage {
+  /// The code sent to the server (docs/api-contract.md): en, ar, fr.
+  String get code => name;
+}
+
+class PromptId {
+  PromptId._();
+
+  // Sign in
+  static const signinOpen = 'SIGNIN_OPEN';
+  static const signinOk = 'SIGNIN_OK';
+  static const signinFail = 'SIGNIN_FAIL';
+
+  // Tips and options (first time only)
+  static const tipsOpen = 'TIPS_OPEN';
+  static const optionsOpen = 'OPTIONS_OPEN';
+  static const optionSelected = 'OPTION_SELECTED';
+  static const optionsDone = 'OPTIONS_DONE';
+
+  // Live screen
+  static const liveStart = 'LIVE_START';
+  static const nothingClear = 'NOTHING_CLEAR';
+  static const tooDark = 'TOO_DARK';
+  static const blurry = 'BLURRY';
+  static const repeat = 'REPEAT';
+  static const listening = 'LISTENING';
+  static const waiting = 'WAITING';
+  static const notUnderstood = 'NOT_UNDERSTOOD';
+  static const unsupportedLanguage = 'UNSUPPORTED_LANGUAGE';
+
+  // Alerts
+  static const alertStop = 'ALERT_STOP';
+  static const alertCareful = 'ALERT_CAREFUL';
+  static const alertClear = 'ALERT_CLEAR';
+
+  // Live watching (family on the web dashboard)
+  static const watchingStarted = 'WATCHING_STARTED';
+  static const watchingStopped = 'WATCHING_STOPPED';
+  static const sharingStopped = 'SHARING_STOPPED';
+
+  // Vibration mode
+  static const vibrationOn = 'VIBRATION_ON';
+  static const vibrationOff = 'VIBRATION_OFF';
+
+  // Connection and session
+  static const offline = 'OFFLINE';
+  static const online = 'ONLINE';
+  static const serverError = 'SERVER_ERROR';
+  static const sessionSaved = 'SESSION_SAVED';
+
+  // Settings
+  static const settingsOpen = 'SETTINGS_OPEN';
+  static const settingChanged = 'SETTING_CHANGED';
+  static const signedOut = 'SIGNED_OUT';
+}
+
+class VoicePrompts {
+  VoicePrompts._();
+
+  static const Map<String, Map<AppLanguage, String>> _prompts = {
+    PromptId.signinOpen: {
+      AppLanguage.en: 'Vision Assistant. Sign in to save your sessions. At the bottom: Continue with Google, and below it, Sign in with email.',
+      AppLanguage.ar: 'المساعد البصري. سجّل الدخول لحفظ جلساتك. في أسفل الشاشة: المتابعة باستخدام Google، وتحته تسجيل الدخول بالبريد الإلكتروني.',
+      AppLanguage.fr: 'Vision Assistant. Connectez-vous pour enregistrer vos sessions. En bas : Continuer avec Google, et en dessous, Se connecter par e-mail.',
+    },
+    PromptId.signinOk: {
+      AppLanguage.en: 'Signed in.',
+      AppLanguage.ar: 'تم تسجيل الدخول.',
+      AppLanguage.fr: 'Connecté.',
+    },
+    PromptId.signinFail: {
+      AppLanguage.en: 'Sign in did not work. Check your internet connection and try again.',
+      AppLanguage.ar: 'لم يتم تسجيل الدخول. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.',
+      AppLanguage.fr: 'La connexion a échoué. Vérifiez votre connexion Internet et réessayez.',
+    },
+    PromptId.tipsOpen: {
+      AppLanguage.en: 'Here are five tips. Tap anywhere to describe what is in front of you. Double-tap to ask a question. Shake the phone to repeat. If something is in your way, the phone vibrates and warns you. If you cannot hear, hold two fingers on the screen for 3 seconds to switch to vibration mode. Tap Next at the bottom to continue.',
+      AppLanguage.ar: 'إليك خمس نصائح. انقر في أي مكان لوصف ما أمامك. انقر مرتين لطرح سؤال. هزّ الهاتف للتكرار. إذا كان هناك شيء في طريقك، يهتز الهاتف وينبّهك. إذا كنت لا تسمع، ضع إصبعين على الشاشة لمدة 3 ثوانٍ للانتقال إلى وضع الاهتزاز. انقر على "التالي" في أسفل الشاشة للمتابعة.',
+      AppLanguage.fr: "Voici cinq conseils. Touchez l'écran n'importe où pour décrire ce qui est devant vous. Touchez deux fois pour poser une question. Secouez le téléphone pour répéter. Si quelque chose est sur votre chemin, le téléphone vibre et vous avertit. Si vous n'entendez pas, maintenez deux doigts sur l'écran pendant 3 secondes pour passer en mode vibration. Touchez Suivant en bas pour continuer.",
+    },
+    PromptId.optionsOpen: {
+      AppLanguage.en: 'Choose your options. Each choice is read aloud. You can change them later in Settings.',
+      AppLanguage.ar: 'اختر إعداداتك. يُقرأ كل خيار بصوت مرتفع. يمكنك تغييرها لاحقًا من الإعدادات.',
+      AppLanguage.fr: 'Choisissez vos options. Chaque choix est lu à voix haute. Vous pourrez les modifier plus tard dans les Réglages.',
+    },
+    PromptId.optionSelected: {
+      AppLanguage.en: '{option}, selected.',
+      AppLanguage.ar: '{option}، تم الاختيار.',
+      AppLanguage.fr: '{option}, sélectionné.',
+    },
+    PromptId.optionsDone: {
+      AppLanguage.en: 'Opening the camera.',
+      AppLanguage.ar: 'جارٍ فتح الكاميرا.',
+      AppLanguage.fr: 'Ouverture de la caméra.',
+    },
+    PromptId.liveStart: {
+      AppLanguage.en: 'Camera on. Point your phone forward.',
+      AppLanguage.ar: 'الكاميرا تعمل. وجّه هاتفك إلى الأمام.',
+      AppLanguage.fr: 'Caméra activée. Pointez votre téléphone vers l\'avant.',
+    },
+    PromptId.nothingClear: {
+      AppLanguage.en: 'Nothing clear in front of you. Try moving the phone slowly.',
+      AppLanguage.ar: 'لا يوجد شيء واضح أمامك. حاول تحريك الهاتف ببطء.',
+      AppLanguage.fr: 'Rien de clair devant vous. Essayez de bouger le téléphone lentement.',
+    },
+    PromptId.tooDark: {
+      AppLanguage.en: 'It is too dark to see. Try turning on a light.',
+      AppLanguage.ar: 'المكان مظلم جدًا. حاول تشغيل الضوء.',
+      AppLanguage.fr: 'Il fait trop sombre. Essayez d\'allumer la lumière.',
+    },
+    PromptId.blurry: {
+      AppLanguage.en: 'The picture is blurry. Hold the phone still.',
+      AppLanguage.ar: 'الصورة غير واضحة. ثبّت الهاتف.',
+      AppLanguage.fr: 'L\'image est floue. Tenez le téléphone immobile.',
+    },
+    PromptId.repeat: {
+      AppLanguage.en: 'Repeating. {text}',
+      AppLanguage.ar: 'أكرّر: {text}',
+      AppLanguage.fr: 'Je répète. {text}',
+    },
+    PromptId.listening: {
+      AppLanguage.en: 'Listening.',
+      AppLanguage.ar: 'أنا أستمع.',
+      AppLanguage.fr: 'Je vous écoute.',
+    },
+    PromptId.waiting: {
+      AppLanguage.en: 'One moment.',
+      AppLanguage.ar: 'لحظة من فضلك.',
+      AppLanguage.fr: 'Un instant.',
+    },
+    PromptId.notUnderstood: {
+      AppLanguage.en: 'I did not catch that. Double-tap and ask again.',
+      AppLanguage.ar: 'لم أفهم ذلك. انقر مرتين واسأل مرة أخرى.',
+      AppLanguage.fr: 'Je n\'ai pas compris. Touchez deux fois et reposez votre question.',
+    },
+    PromptId.unsupportedLanguage: {
+      AppLanguage.en: 'Please ask in English, Arabic or French.',
+      AppLanguage.ar: 'يُرجى طرح سؤالك بالإنجليزية أو العربية أو الفرنسية.',
+      AppLanguage.fr: 'Veuillez poser votre question en anglais, en arabe ou en français.',
+    },
+    PromptId.alertStop: {
+      AppLanguage.en: 'Stop. {hazard}, about {distance} meters ahead.',
+      AppLanguage.ar: 'توقّف. {hazard} أمامك على بعد {distance} متر تقريبًا.',
+      AppLanguage.fr: 'Arrêtez-vous. {hazard}, à environ {distance} mètres devant vous.',
+    },
+    PromptId.alertCareful: {
+      AppLanguage.en: 'Careful. {object} in your path, about {distance} meters.',
+      AppLanguage.ar: 'انتبه. يوجد {object} في طريقك على بعد {distance} متر تقريبًا.',
+      AppLanguage.fr: 'Attention. {object} sur votre chemin, à environ {distance} mètres.',
+    },
+    PromptId.alertClear: {
+      AppLanguage.en: 'Path clear.',
+      AppLanguage.ar: 'الطريق آمن.',
+      AppLanguage.fr: 'Le chemin est libre.',
+    },
+    PromptId.watchingStarted: {
+      AppLanguage.en: '{name} started watching your session.',
+      AppLanguage.ar: '{name} بدأ بمشاهدة جلستك.',
+      AppLanguage.fr: '{name} regarde maintenant votre session.',
+    },
+    PromptId.watchingStopped: {
+      AppLanguage.en: '{name} stopped watching.',
+      AppLanguage.ar: '{name} توقّف عن المشاهدة.',
+      AppLanguage.fr: '{name} a arrêté de regarder.',
+    },
+    PromptId.sharingStopped: {
+      AppLanguage.en: 'Live sharing stopped.',
+      AppLanguage.ar: 'تم إيقاف المشاركة المباشرة.',
+      AppLanguage.fr: 'Le partage en direct est arrêté.',
+    },
+    PromptId.vibrationOn: {
+      AppLanguage.en: 'Vibration mode on.',
+      AppLanguage.ar: 'تم تشغيل وضع الاهتزاز.',
+      AppLanguage.fr: 'Mode vibration activé.',
+    },
+    PromptId.vibrationOff: {
+      AppLanguage.en: 'Vibration mode off.',
+      AppLanguage.ar: 'تم إيقاف وضع الاهتزاز.',
+      AppLanguage.fr: 'Mode vibration désactivé.',
+    },
+    PromptId.offline: {
+      AppLanguage.en: 'No internet connection. Describing is paused.',
+      AppLanguage.ar: 'لا يوجد اتصال بالإنترنت. تم إيقاف الوصف مؤقتًا.',
+      AppLanguage.fr: 'Pas de connexion Internet. La description est en pause.',
+    },
+    PromptId.online: {
+      AppLanguage.en: 'Connected again.',
+      AppLanguage.ar: 'تم الاتصال مجددًا.',
+      AppLanguage.fr: 'Connexion rétablie.',
+    },
+    PromptId.serverError: {
+      AppLanguage.en: 'The assistant is not responding. Trying again.',
+      AppLanguage.ar: 'المساعد لا يستجيب. جارٍ المحاولة مرة أخرى.',
+      AppLanguage.fr: 'L\'assistant ne répond pas. Nouvel essai.',
+    },
+    PromptId.sessionSaved: {
+      AppLanguage.en: 'Session saved.',
+      AppLanguage.ar: 'تم حفظ الجلسة.',
+      AppLanguage.fr: 'Session enregistrée.',
+    },
+    PromptId.settingsOpen: {
+      AppLanguage.en: 'Settings.',
+      AppLanguage.ar: 'الإعدادات.',
+      AppLanguage.fr: 'Réglages.',
+    },
+    PromptId.settingChanged: {
+      AppLanguage.en: '{setting}, {value}.',
+      AppLanguage.ar: '{setting}: {value}.',
+      AppLanguage.fr: '{setting}, {value}.',
+    },
+    PromptId.signedOut: {
+      AppLanguage.en: 'Signed out.',
+      AppLanguage.ar: 'تم تسجيل الخروج.',
+      AppLanguage.fr: 'Déconnecté.',
+    },
+  };
+
+  /// Returns the prompt text in [lang], with {placeholders} filled from [values].
+  /// Falls back to English, then to the ID itself, so a missing line is easy to spot.
+  static String get(String id, AppLanguage lang, [Map<String, String> values = const {}]) {
+    var text = _prompts[id]?[lang] ?? _prompts[id]?[AppLanguage.en] ?? id;
+    values.forEach((key, value) {
+      text = text.replaceAll('{$key}', value);
+    });
+    return text;
+  }
+}

@@ -1,122 +1,267 @@
 import 'package:flutter/material.dart';
 
+import 'theme/app_colors.dart';
+import 'theme/app_sizes.dart';
+import 'theme/app_text.dart';
+import 'theme/app_theme.dart';
+import 'voice/haptics.dart';
+import 'voice/morse.dart';
+import 'voice/speaker.dart';
+import 'voice/voice_prompts.dart';
+import 'widgets/alert_banner.dart';
+import 'widgets/answer_sheet.dart';
+import 'widgets/big_button.dart';
+import 'widgets/morse_display.dart';
+import 'widgets/object_overlay.dart';
+import 'widgets/option_choice.dart';
+import 'widgets/option_switch.dart';
+import 'widgets/watching_pill.dart';
+
 void main() {
-  runApp(const MyApp());
+  runApp(const VisionAssistantApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class VisionAssistantApp extends StatelessWidget {
+  const VisionAssistantApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      title: 'Vision Assistant',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      home: const ComponentGallery(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+/// A test page that shows every widget from the design system.
+/// Compare it with the design canvas, then replace it with the real screens.
+class ComponentGallery extends StatefulWidget {
+  const ComponentGallery({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<ComponentGallery> createState() => _ComponentGalleryState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _ComponentGalleryState extends State<ComponentGallery> {
+  AppLanguage _language = AppLanguage.en;
+  SpeechSpeed _speed = SpeechSpeed.normal;
+  bool _alerts = true;
+  bool _watching = true;
+  int _morseIndex = -1;
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  static const _morseMessage = 'DOOR R 3';
+
+  static const _sampleObjects = [
+    DetectedObject(
+      name: 'Chair',
+      position: 'left',
+      distanceM: 1,
+      box: Rect.fromLTRB(0.08, 0.45, 0.26, 0.85),
+    ),
+    DetectedObject(
+      name: 'Table',
+      position: 'center',
+      distanceM: 2,
+      box: Rect.fromLTRB(0.30, 0.42, 0.70, 0.70),
+    ),
+  ];
+
+  Future<void> _speak(String id, {Map<String, String> values = const {}, SpeechPriority priority = SpeechPriority.answer}) async {
+    await Speaker.instance.configure(language: _language, speed: _speed);
+    await Speaker.instance.say(VoicePrompts.get(id, _language, values), priority: priority);
+  }
+
+  void _playMorse() {
+    MorseVibrator.instance.play(
+      _morseMessage,
+      speed: MorseSpeed.slow,
+      onLetter: (index) {
+        if (!mounted) return;
+        setState(() => _morseIndex = index);
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    MorseVibrator.instance.stop();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(AppSpace.s4),
           children: [
-            const Text('You have pushed the button this many times:'),
+            Text('Component gallery', style: AppText.mTitle.copyWith(color: AppColors.navy)),
+            const SizedBox(height: AppSpace.s1),
             Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+              'Every widget from the design system. Tap the buttons to hear the voice prompts.',
+              style: AppText.mBody.copyWith(color: AppColors.muted),
             ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Big buttons'),
+            BigButton(
+              label: 'Done, open the camera',
+              onPressed: () {
+                Haptics.tap();
+                _speak(PromptId.optionsDone);
+              },
+            ),
+            const SizedBox(height: AppSpace.s3),
+            BigButton(
+              label: 'Sign in with email',
+              variant: BigButtonVariant.secondary,
+              onPressed: () => _speak(PromptId.signinOk),
+            ),
+            const SizedBox(height: AppSpace.s3),
+            BigButton(
+              label: 'Sign out',
+              variant: BigButtonVariant.danger,
+              onPressed: () => _speak(PromptId.signedOut),
+            ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Option choice and switch'),
+            OptionChoice<AppLanguage>(
+              title: 'Language',
+              options: AppLanguage.values,
+              labelOf: (l) => switch (l) {
+                AppLanguage.en => 'English',
+                AppLanguage.ar => 'العربية',
+                AppLanguage.fr => 'Français',
+              },
+              selected: _language,
+              onChanged: (l) {
+                setState(() => _language = l);
+                _speak(PromptId.optionsOpen);
+              },
+            ),
+            const SizedBox(height: AppSpace.s3),
+            OptionChoice<SpeechSpeed>(
+              title: 'Speaking speed',
+              options: SpeechSpeed.values,
+              labelOf: (s) => switch (s) {
+                SpeechSpeed.slow => 'Slow',
+                SpeechSpeed.normal => 'Normal',
+                SpeechSpeed.fast => 'Fast',
+              },
+              selected: _speed,
+              onChanged: (s) => setState(() => _speed = s),
+            ),
+            const SizedBox(height: AppSpace.s3),
+            OptionSwitch(
+              title: 'Obstacle alerts',
+              hint: 'Warns about stairs and objects in your way',
+              value: _alerts,
+              onChanged: (v) => setState(() => _alerts = v),
+            ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Alert banner'),
+            GestureDetector(
+              onTap: () {
+                Haptics.stop();
+                _speak(
+                  PromptId.alertStop,
+                  values: {
+                    'hazard': switch (_language) {
+                      AppLanguage.en => 'Stairs going down',
+                      AppLanguage.ar => 'يوجد درج نازل',
+                      AppLanguage.fr => 'Un escalier qui descend',
+                    },
+                    'distance': '1',
+                  },
+                  priority: SpeechPriority.alert,
+                );
+              },
+              child: const AlertBanner(
+                level: AlertLevel.stop,
+                message: 'Stairs going down, about 1 meter ahead.',
+              ),
+            ),
+            const SizedBox(height: AppSpace.s3),
+            const AlertBanner(
+              level: AlertLevel.careful,
+              message: 'A chair in your path, about 1 meter.',
+              showMeta: false,
+            ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Live watching pill'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _watching
+                  ? WatchingPill(
+                      viewerName: 'Mira',
+                      onStop: () {
+                        setState(() => _watching = false);
+                        _speak(PromptId.sharingStopped);
+                      },
+                    )
+                  : TextButton(
+                      onPressed: () {
+                        setState(() => _watching = true);
+                        _speak(PromptId.watchingStarted, values: {'name': 'Mira'});
+                      },
+                      child: const Text('Show the pill again'),
+                    ),
+            ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Vibration mode (Morse)'),
+            MorseDisplay(
+              text: _morseMessage,
+              currentIndex: _morseIndex,
+              meaning: 'A door on your right, about 3 meters away.',
+            ),
+            const SizedBox(height: AppSpace.s3),
+            BigButton(
+              label: 'Vibrate "$_morseMessage"',
+              variant: BigButtonVariant.secondary,
+              onPressed: _playMorse,
+            ),
+            const SizedBox(height: AppSpace.s6),
+
+            _label('Live screen: camera, objects and answer sheet'),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              child: Container(
+                color: AppColors.camera,
+                child: Column(
+                  children: [
+                    const SizedBox(
+                      height: 260,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 40),
+                        child: ObjectOverlay(objects: _sampleObjects),
+                      ),
+                    ),
+                    AnswerSheet(
+                      text: 'In front of you: 1 table and 5 chairs. A chair is about 1 meter to your left.',
+                      onAsk: () {
+                        Haptics.listening();
+                        _speak(PromptId.listening);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpace.s8),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ),
     );
   }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpace.s3),
+        child: Text(text, style: AppText.mCaption.copyWith(color: AppColors.muted, fontWeight: FontWeight.w700)),
+      );
 }

@@ -1,0 +1,82 @@
+import 'package:flutter_tts/flutter_tts.dart';
+
+import 'voice_prompts.dart';
+
+/// Order of importance. A higher one may interrupt a lower one.
+enum SpeechPriority { description, answer, alert }
+
+/// Speaking speed options from Settings.
+enum SpeechSpeed {
+  slow(0.4),
+  normal(0.5),
+  fast(0.6);
+
+  const SpeechSpeed(this.rate);
+  final double rate; // flutter_tts rate, 0.0 to 1.0
+}
+
+/// One shared voice for the whole app, following the speaking rules:
+/// 1. An alert interrupts anything. An answer interrupts a description.
+/// 2. An automatic description never interrupts anything.
+/// 3. A description that is the same as the last one is not repeated.
+class Speaker {
+  Speaker._();
+  static final Speaker instance = Speaker._();
+
+  final FlutterTts _tts = FlutterTts();
+  SpeechPriority? _current;
+  String? _lastDescription;
+  String? _lastSpoken;
+  int _token = 0;
+
+  bool get isSpeaking => _current != null;
+  String? get lastSpoken => _lastSpoken;
+
+  Future<void> configure({required AppLanguage language, SpeechSpeed speed = SpeechSpeed.normal}) async {
+    final locale = switch (language) {
+      AppLanguage.en => 'en-US',
+      AppLanguage.ar => 'ar-SA',
+      AppLanguage.fr => 'fr-FR',
+    };
+    await _tts.setLanguage(locale);
+    await _tts.setSpeechRate(speed.rate);
+    await _tts.awaitSpeakCompletion(true);
+  }
+
+  /// Speaks [text] if the priority rules allow it.
+  /// Returns true when it was spoken, false when it was skipped.
+  Future<bool> say(String text, {SpeechPriority priority = SpeechPriority.description}) async {
+    if (priority == SpeechPriority.description) {
+      if (isSpeaking) return false; // never interrupt
+      if (text == _lastDescription) return false; // scene has not changed
+      _lastDescription = text;
+    } else if (_current != null && _current!.index > priority.index) {
+      return false; // something more important is being spoken
+    }
+
+    if (isSpeaking) await _tts.stop();
+
+    final myToken = ++_token;
+    _current = priority;
+    _lastSpoken = text;
+    await _tts.speak(text);
+    if (myToken == _token) _current = null; // only the latest speech clears the state
+    return true;
+  }
+
+  /// "Shake to repeat": says the last thing again, even if it was a description.
+  Future<void> repeatLast(AppLanguage language) async {
+    final last = _lastSpoken;
+    if (last == null) return;
+    await say(
+      VoicePrompts.get(PromptId.repeat, language, {'text': last}),
+      priority: SpeechPriority.answer,
+    );
+  }
+
+  Future<void> stop() async {
+    _token++;
+    _current = null;
+    await _tts.stop();
+  }
+}
