@@ -57,6 +57,12 @@ class PromptId {
   static const serverError = 'SERVER_ERROR';
   static const sessionSaved = 'SESSION_SAVED';
 
+  // Permissions (security)
+  static const permissionExplain = 'PERMISSION_EXPLAIN';
+  static const permissionBlocked = 'PERMISSION_BLOCKED';
+  static const startCameraAsk = 'START_CAMERA_ASK';
+  static const microphoneOff = 'MICROPHONE_OFF';
+
   // Settings
   static const settingsOpen = 'SETTINGS_OPEN';
   static const settingChanged = 'SETTING_CHANGED';
@@ -206,6 +212,26 @@ class VoicePrompts {
       AppLanguage.en: 'Session saved.',
       AppLanguage.ar: 'تم حفظ الجلسة.',
       AppLanguage.fr: 'Session enregistrée.',
+    },
+    PromptId.permissionExplain: {
+      AppLanguage.en: 'Your permission first. Vision Assistant needs the camera to see what is in front of you, and the microphone to hear your questions. Photos are only used to describe the scene and are saved in your private history. Tap Allow at the bottom to continue.',
+      AppLanguage.ar: 'إذنك أولًا. يحتاج المساعد البصري إلى الكاميرا لرؤية ما أمامك، وإلى الميكروفون لسماع أسئلتك. تُستخدم الصور فقط لوصف المشهد وتُحفظ في سجلّك الخاص. انقر على "السماح" في الأسفل للمتابعة.',
+      AppLanguage.fr: "Votre permission d'abord. Vision Assistant a besoin de la caméra pour voir ce qui est devant vous, et du micro pour entendre vos questions. Les photos servent uniquement à décrire la scène et sont enregistrées dans votre historique privé. Touchez Autoriser en bas pour continuer.",
+    },
+    PromptId.permissionBlocked: {
+      AppLanguage.en: 'The camera is turned off for this app. Tap Open phone settings at the bottom, then turn on Camera. Then come back to the app.',
+      AppLanguage.ar: 'الكاميرا متوقفة لهذا التطبيق. انقر على "فتح إعدادات الهاتف" في الأسفل، ثم شغّل الكاميرا، ثم عُد إلى التطبيق.',
+      AppLanguage.fr: "La caméra est désactivée pour cette application. Touchez Ouvrir les réglages du téléphone en bas, puis activez la caméra. Revenez ensuite dans l'application.",
+    },
+    PromptId.startCameraAsk: {
+      AppLanguage.en: 'Start the camera? Tap Start at the bottom.',
+      AppLanguage.ar: 'هل تريد تشغيل الكاميرا؟ انقر على "ابدأ" في الأسفل.',
+      AppLanguage.fr: 'Démarrer la caméra ? Touchez Démarrer en bas.',
+    },
+    PromptId.microphoneOff: {
+      AppLanguage.en: 'The microphone is off, so questions by voice are not available. You can turn it on in the phone settings.',
+      AppLanguage.ar: 'الميكروفون متوقف، لذلك لا يمكن طرح الأسئلة بالصوت. يمكنك تشغيله من إعدادات الهاتف.',
+      AppLanguage.fr: 'Le micro est désactivé, les questions à voix haute ne sont donc pas disponibles. Vous pouvez l\'activer dans les réglages du téléphone.',
     },
     PromptId.settingsOpen: {
       AppLanguage.en: 'Settings.',
