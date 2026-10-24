@@ -1,15 +1,25 @@
-   # Too big for Git
-   ai/datasets/
-   *.pt
-   *.zip
+# Too big for Git
+ai/datasets/
+*.pt
+*.zip
 
-   # Secrets
-   .env
+# Secrets
+.env
 
-   # Python
-   __pycache__/
-   .venv/
+# Firebase keys
+serviceAccountKey.json
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
 
-   # Flutter
-   **/build/
-   **/.dart_tool/
+# Python
+__pycache__/
+.venv/
+
+# Flutter
+**/build/
+**/.dart_tool/
+
+# YOLO test results
+runs/
+server/*.jpg
