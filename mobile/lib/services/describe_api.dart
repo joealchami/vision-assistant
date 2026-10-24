@@ -1,0 +1,105 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../config.dart';
+import '../widgets/alert_banner.dart';
+import '../widgets/object_overlay.dart';
+
+/// The server's answer to one photo (POST /describe in docs/api-contract.md).
+class DescribeResult {
+  const DescribeResult({
+    required this.text,
+    required this.sceneChanged,
+    required this.alertLevel,
+    required this.alertText,
+    required this.objects,
+  });
+
+  final String text; // "A door on your right, about 3 meters away."
+  final bool sceneChanged; // false = same scene as the last photo
+  final AlertLevel? alertLevel; // null = no danger
+  final String? alertText; // "Stop. Stairs going down, about 1 meter ahead."
+  final List<DetectedObject> objects; // drawn on the camera image
+
+  factory DescribeResult.fromJson(Map<String, dynamic> json) {
+    final alert = json['alert'] as Map<String, dynamic>?;
+    return DescribeResult(
+      text: json['text'] as String,
+      sceneChanged: json['scene_changed'] as bool? ?? true,
+      alertLevel: alert == null ? null : (alert['level'] == 'stop' ? AlertLevel.stop : AlertLevel.careful),
+      alertText: alert?['text'] as String?,
+      objects: [
+        for (final o in (json['objects'] as List? ?? const []))
+          DetectedObject.fromJson(o as Map<String, dynamic>),
+      ],
+    );
+  }
+}
+
+/// What went wrong when talking to the server.
+/// - notReachable: no answer in time, or no connection (server off, wrong address).
+/// - badPhoto:     the server says the photo is wrong (400).
+/// - busy:         the server is still loading its AI models (503).
+enum ServerProblemKind { notReachable, badPhoto, busy }
+
+class ServerProblem implements Exception {
+  const ServerProblem(this.kind, this.details);
+  final ServerProblemKind kind;
+  final String details;
+
+  @override
+  String toString() => 'ServerProblem($kind): $details';
+}
+
+/// The only file that talks to the AI server.
+/// The address comes from config.dart, so it changes in one place.
+class DescribeApi {
+  DescribeApi._();
+
+  static final http.Client _client = http.Client();
+
+  /// Sends one photo and returns the description.
+  /// Throws [ServerProblem] if anything goes wrong.
+  static Future<DescribeResult> describe({
+    required Uint8List photo,
+    required String language, // "en", "ar" or "fr"
+    required String sessionId,
+    required String trigger, // "auto" or "tap"
+  }) async {
+    final request = http.MultipartRequest('POST', Uri.parse('${AppConfig.serverUrl}/describe'))
+      ..fields['language'] = language
+      ..fields['session_id'] = sessionId
+      ..fields['trigger'] = trigger
+      ..files.add(http.MultipartFile.fromBytes('image', photo, filename: 'photo.jpg'));
+
+    final http.Response response;
+    try {
+      // The whole trip (send + receive) must finish within 5 seconds.
+      response = await () async {
+        final streamed = await _client.send(request);
+        return http.Response.fromStream(streamed);
+      }()
+          .timeout(AppConfig.describeTimeout);
+    } on TimeoutException {
+      throw const ServerProblem(ServerProblemKind.notReachable, 'No answer in 5 seconds');
+    } catch (e) {
+      // SocketException, ClientException...: the server cannot be reached.
+      throw ServerProblem(ServerProblemKind.notReachable, e.toString());
+    }
+
+    final body = utf8.decode(response.bodyBytes); // utf8: Arabic and French letters stay correct
+    switch (response.statusCode) {
+      case 200:
+        return DescribeResult.fromJson(jsonDecode(body) as Map<String, dynamic>);
+      case 400:
+        throw ServerProblem(ServerProblemKind.badPhoto, body);
+      case 503:
+        throw ServerProblem(ServerProblemKind.busy, body);
+      default:
+        throw ServerProblem(ServerProblemKind.notReachable, 'HTTP ${response.statusCode}: $body');
+    }
+  }
+}

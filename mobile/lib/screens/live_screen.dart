@@ -1,19 +1,32 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
+import '../config.dart';
+import '../services/describe_api.dart';
+import '../services/photo_tools.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
+import '../voice/haptics.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
+import '../widgets/alert_banner.dart';
 import '../widgets/answer_sheet.dart';
+import '../widgets/object_overlay.dart';
 
 /// Design screen 5: the live camera (main page).
 ///
-/// Step 3.6: shows the live camera and says "Camera on".
-/// Step 3.7 adds: a photo every 2 seconds and on tap, sent to the server,
-/// with the answer spoken and shown in the sheet.
+/// Every 2 seconds, and when the user taps the screen, it takes a photo,
+/// sends it to the AI server, then speaks and shows the answer.
+/// Rules from docs/api-contract.md:
+///   1. alert        -> vibrate, red banner, speak the alert (interrupts anything)
+///   2. new scene/tap -> speak and show the text
+///   3. objects      -> drawn on the camera image
+///   Never a new photo while waiting for the last answer.
 class LiveScreen extends StatefulWidget {
   const LiveScreen({super.key});
 
@@ -23,8 +36,27 @@ class LiveScreen extends StatefulWidget {
 
 class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   CameraController? _camera;
+  String? _cameraError;
+
+  // ---------- What the screen shows ----------
   String _text = 'Starting the camera...';
-  String? _error;
+  String _status = 'Starting';
+  List<DetectedObject> _objects = const [];
+  AlertLevel? _alertLevel;
+  String? _alertText;
+
+  // ---------- The photo loop ----------
+  Timer? _everyTwoSeconds;
+  bool _waitingForServer = false; // true = a photo is on its way, do not send another
+  bool _tapWaiting = false; // the user tapped while we were waiting: describe right after
+  bool _serverDown = false; // true after a failed request, so we speak the problem only once
+  bool _sceneNotSpokenYet = false; // a new scene arrived while the app was speaking: say it next time
+
+  /// One id per opening of the camera. Firebase will use the same format (step 5).
+  final String _sessionId = _newSessionId();
+
+  String get _language => AppSettings.language.name; // "en", "ar" or "fr"
+  String _prompt(String id) => VoicePrompts.get(id, AppSettings.language);
 
   @override
   void initState() {
@@ -36,9 +68,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stopLoop();
     _camera?.dispose();
+    Speaker.instance.stop();
     super.dispose();
   }
+
+  // =====================================================================
+  // Camera on / off
+  // =====================================================================
 
   /// Turn the camera off when the app goes to the background
   /// (privacy, and other apps can use it), and on again when it comes back.
@@ -46,6 +84,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final camera = _camera;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      _stopLoop();
       if (camera != null) {
         _camera = null;
         camera.dispose();
@@ -60,7 +99,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     try {
       final cameras = await availableCameras();
       if (cameras.isEmpty) {
-        setState(() => _error = 'No camera found on this device.');
+        setState(() => _cameraError = 'No camera found on this device.');
         return;
       }
       // Use the back camera: it points where the user is going.
@@ -75,45 +114,216 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         return;
       }
 
-      final liveStart = VoicePrompts.get(PromptId.liveStart, AppSettings.language);
+      final liveStart = _prompt(PromptId.liveStart);
       setState(() {
         _camera = controller;
-        _error = null;
+        _cameraError = null;
         _text = liveStart;
+        _status = 'Auto · every 2 seconds';
       });
 
       await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
-      await Speaker.instance.say(liveStart, priority: SpeechPriority.answer);
+      unawaited(Speaker.instance.say(liveStart, priority: SpeechPriority.answer));
+      _startLoop();
     } on CameraException catch (e) {
-      if (mounted) setState(() => _error = 'The camera could not start (${e.code}).');
+      if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
     }
   }
+
+  // =====================================================================
+  // The photo loop: every 2 seconds, and on tap
+  // =====================================================================
+
+  void _startLoop() {
+    _everyTwoSeconds?.cancel();
+    _everyTwoSeconds = Timer.periodic(AppConfig.describeEvery, (_) => _describe(trigger: 'auto'));
+  }
+
+  void _stopLoop() {
+    _everyTwoSeconds?.cancel();
+    _everyTwoSeconds = null;
+  }
+
+  /// The user tapped the camera image: "describe now".
+  void _onTap() {
+    Haptics.tap(); // 1 short vibration = "I got your tap"
+    if (_waitingForServer) {
+      _tapWaiting = true; // a photo is already on its way: describe right after it
+    } else {
+      _describe(trigger: 'tap');
+    }
+  }
+
+  Future<void> _describe({required String trigger}) async {
+    final camera = _camera;
+    if (camera == null || !camera.value.isInitialized) return;
+    if (_waitingForServer || camera.value.isTakingPicture) return; // never two at once
+    _waitingForServer = true;
+
+    // If a tap takes more than 2 seconds, say "One moment" so the user knows.
+    Timer? oneMoment;
+    if (trigger == 'tap') {
+      oneMoment = Timer(AppConfig.sayWaitingAfter, () {
+        Speaker.instance.say(_prompt(PromptId.waiting), priority: SpeechPriority.answer);
+      });
+    }
+
+    try {
+      // 1. Take the photo, read it, then delete the file (privacy + phone storage).
+      final file = await camera.takePicture();
+      final cameraJpeg = await file.readAsBytes();
+      unawaited(File(file.path).delete().then((_) {}, onError: (_) {}));
+
+      // 2. Upright, JPEG, longest side 640 px (as in the API contract).
+      final photo = await preparePhoto(cameraJpeg);
+
+      // 3. Ask the server.
+      final result = await DescribeApi.describe(
+        photo: photo,
+        language: _language,
+        sessionId: _sessionId,
+        trigger: trigger,
+      );
+      oneMoment?.cancel();
+      if (!mounted) return;
+      _showResult(result, trigger: trigger);
+    } on ServerProblem catch (problem) {
+      oneMoment?.cancel();
+      debugPrint('Vision Assistant: $problem');
+      if (mounted) _showProblem(problem);
+    } on CameraException catch (e) {
+      oneMoment?.cancel();
+      debugPrint('Vision Assistant: camera problem ${e.code}');
+    } catch (e) {
+      oneMoment?.cancel();
+      debugPrint('Vision Assistant: unexpected problem $e');
+    } finally {
+      _waitingForServer = false;
+      if (_tapWaiting && mounted) {
+        _tapWaiting = false;
+        unawaited(_describe(trigger: 'tap'));
+      }
+    }
+  }
+
+  // =====================================================================
+  // Showing and speaking the answer
+  // =====================================================================
+
+  void _showResult(DescribeResult result, {required String trigger}) {
+    // The server answered again after a problem: say so once.
+    if (_serverDown) {
+      _serverDown = false;
+      unawaited(Speaker.instance.say(_prompt(PromptId.online), priority: SpeechPriority.answer));
+    }
+
+    final hadAlert = _alertLevel != null;
+    final newAlert = result.alertLevel != null && result.alertText != _alertText;
+    final speakScene = result.sceneChanged || _sceneNotSpokenYet || trigger == 'tap' || hadAlert;
+
+    setState(() {
+      _objects = result.objects; // rule 3: always draw the objects
+      _alertLevel = result.alertLevel;
+      _alertText = result.alertText;
+      if (result.alertText != null) {
+        _text = result.alertText!;
+        _status = 'Alert · vibrating · spoken aloud';
+      } else if (speakScene) {
+        _text = result.text;
+        _status = 'Just now · spoken aloud';
+      }
+    });
+
+    // Rule 1: an alert interrupts everything. Only once per alert, not every 2 seconds.
+    if (result.alertLevel != null) {
+      if (newAlert || trigger == 'tap') {
+        result.alertLevel == AlertLevel.stop ? Haptics.stop() : Haptics.careful();
+        unawaited(Speaker.instance.say(result.alertText!, priority: SpeechPriority.alert));
+      }
+      return;
+    }
+
+    // The danger is gone: "Path clear." followed by the new scene.
+    if (hadAlert) {
+      final message = '${_prompt(PromptId.alertClear)} ${result.text}';
+      unawaited(Speaker.instance.say(message, priority: SpeechPriority.answer));
+      return;
+    }
+
+    // Rule 2: answer a tap (interrupts a description) ...
+    if (trigger == 'tap') {
+      unawaited(Speaker.instance.say(result.text, priority: SpeechPriority.answer));
+      return;
+    }
+    // ... or speak a new scene. A description never interrupts: if the app is
+    // busy speaking, it is skipped now and said with the next photo.
+    if (speakScene) {
+      Speaker.instance
+          .say(result.text, priority: SpeechPriority.description)
+          .then((spoken) => _sceneNotSpokenYet = !spoken);
+    }
+  }
+
+  void _showProblem(ServerProblem problem) {
+    switch (problem.kind) {
+      case ServerProblemKind.badPhoto:
+        unawaited(Speaker.instance.say(_prompt(PromptId.blurry), priority: SpeechPriority.answer));
+      case ServerProblemKind.busy:
+        unawaited(Speaker.instance.say(_prompt(PromptId.waiting), priority: SpeechPriority.answer));
+      case ServerProblemKind.notReachable:
+        // Speak it once, not every 2 seconds. The loop keeps trying by itself.
+        if (!_serverDown) {
+          _serverDown = true;
+          Haptics.error();
+          final message = _prompt(PromptId.serverError);
+          setState(() {
+            _text = message;
+            _status = 'Not connected · trying again';
+            _objects = const [];
+          });
+          unawaited(Speaker.instance.say(message, priority: SpeechPriority.answer));
+        }
+    }
+  }
+
+  // =====================================================================
+  // The screen
+  // =====================================================================
 
   @override
   Widget build(BuildContext context) {
     final camera = _camera;
+    final cameraOn = camera != null && camera.value.isInitialized;
 
     return Scaffold(
       backgroundColor: AppColors.camera,
       body: Stack(
         children: [
-          // ---------- The live camera, filling the screen ----------
+          // ---------- The live camera + object boxes. Tap = describe now ----------
           Positioned.fill(
             child: Semantics(
-              label: 'Live camera view',
-              child: camera != null && camera.value.isInitialized
-                  ? _fullScreenPreview(camera)
-                  : Center(
-                      child: Text(
-                        _error ?? 'Starting the camera...',
-                        textAlign: TextAlign.center,
-                        style: AppText.mBody.copyWith(color: AppColors.white),
+              label: 'Live camera view. Tap to describe now.',
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: cameraOn ? _onTap : null,
+                child: cameraOn
+                    ? _fullScreenPreview(camera)
+                    : Center(
+                        child: Text(
+                          _cameraError ?? 'Starting the camera...',
+                          textAlign: TextAlign.center,
+                          style: AppText.mBody.copyWith(color: AppColors.white),
+                        ),
                       ),
-                    ),
+              ),
             ),
           ),
 
-          // ---------- Top: status pill ----------
+          // ---------- Red frame around the screen during a Stop alert ----------
+          if (_alertLevel == AlertLevel.stop) const Positioned.fill(child: StopFrame()),
+
+          // ---------- Top: status pill + alert banner ----------
           Positioned(
             left: AppSpace.s4,
             right: AppSpace.s4,
@@ -121,34 +331,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             child: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.only(top: AppSpace.s2),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: AppColors.white,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: camera != null ? AppColors.red : AppColors.muted,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpace.s2),
-                          Text(
-                            camera != null ? 'Live · camera on' : 'Camera off',
-                            style: AppText.mCaption.copyWith(color: AppColors.navy, fontWeight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                    ),
+                    _livePill(cameraOn),
+                    if (_alertLevel != null && _alertText != null) ...[
+                      const SizedBox(height: AppSpace.s3),
+                      AlertBanner(level: _alertLevel!, message: _withoutFirstWord(_alertText!)),
+                    ],
                   ],
                 ),
               ),
@@ -162,7 +352,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             bottom: 0,
             child: AnswerSheet(
               text: _text,
-              status: 'Step 3.6 · camera only',
+              status: _status,
               onAsk: () {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Voice questions come in a later step')),
@@ -175,18 +365,69 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _livePill(bool cameraOn) {
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: cameraOn ? AppColors.red : AppColors.muted,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: AppSpace.s2),
+          Text(
+            cameraOn ? 'Live · camera on' : 'Camera off',
+            style: AppText.mCaption.copyWith(color: AppColors.navy, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Makes the camera image cover the whole screen without stretching it.
+  /// The object boxes sit inside the same box as the image, so they line up with it.
   Widget _fullScreenPreview(CameraController camera) {
     final size = camera.value.previewSize;
     if (size == null) return CameraPreview(camera);
-    return FittedBox(
-      fit: BoxFit.cover,
-      child: SizedBox(
-        // The camera reports its size in landscape; the phone is portrait.
-        width: size.height,
-        height: size.width,
-        child: CameraPreview(camera),
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(
+          // The camera reports its size in landscape; the phone is portrait.
+          width: size.height,
+          height: size.width,
+          child: Stack(
+            children: [
+              Positioned.fill(child: CameraPreview(camera)),
+              Positioned.fill(child: ObjectOverlay(objects: _objects)),
+            ],
+          ),
+        ),
       ),
     );
+  }
+
+  /// The banner already shows "Stop" or "Careful" as its title,
+  /// so "Stop. Stairs going down..." becomes "Stairs going down...".
+  static String _withoutFirstWord(String alertText) {
+    final dot = alertText.indexOf('. ');
+    return (dot > 0 && dot < 15) ? alertText.substring(dot + 2) : alertText;
+  }
+
+  /// "2026-10-24_17-20-05": the session id format from the API contract.
+  static String _newSessionId() {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final t = DateTime.now();
+    return '${t.year}-${two(t.month)}-${two(t.day)}_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
   }
 }
