@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'firebase_options.dart';
-import 'screens/start_gate.dart';
+import 'screens/app_start.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -31,8 +31,8 @@ class VisionAssistantApp extends StatelessWidget {
       title: 'Vision Assistant',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
-      // 5.4: a start router (Sign in -> Tips -> Options -> camera door) replaces this.
-      home: const StartGate(),
+      // The start router: Sign in if needed, then the camera door.
+      home: const AppStart(),
     );
   }
 }

@@ -19,6 +19,14 @@ class PromptId {
   static const signinOpen = 'SIGNIN_OPEN';
   static const signinOk = 'SIGNIN_OK';
   static const signinFail = 'SIGNIN_FAIL';
+  static const emailSigninOpen = 'EMAIL_SIGNIN_OPEN';
+  static const accountCreated = 'ACCOUNT_CREATED';
+  static const authMissingFields = 'AUTH_MISSING_FIELDS';
+  static const authWrongPassword = 'AUTH_WRONG_PASSWORD';
+  static const authEmailInUse = 'AUTH_EMAIL_IN_USE';
+  static const authWeakPassword = 'AUTH_WEAK_PASSWORD';
+  static const authBadEmail = 'AUTH_BAD_EMAIL';
+  static const authTooMany = 'AUTH_TOO_MANY';
 
   // Tips and options (first time only)
   static const tipsOpen = 'TIPS_OPEN';
@@ -87,6 +95,46 @@ class VoicePrompts {
       AppLanguage.en: 'Sign in did not work. Check your internet connection and try again.',
       AppLanguage.ar: 'لم يتم تسجيل الدخول. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.',
       AppLanguage.fr: 'La connexion a échoué. Vérifiez votre connexion Internet et réessayez.',
+    },
+    PromptId.emailSigninOpen: {
+      AppLanguage.en: 'Sign in with email. Type your email, then your password. At the bottom: Sign in, and below it, Create a new account.',
+      AppLanguage.ar: 'تسجيل الدخول بالبريد الإلكتروني. اكتب بريدك الإلكتروني ثم كلمة المرور. في الأسفل: تسجيل الدخول، وتحته إنشاء حساب جديد.',
+      AppLanguage.fr: "Connexion par e-mail. Saisissez votre e-mail, puis votre mot de passe. En bas : Se connecter, et en dessous, Créer un compte.",
+    },
+    PromptId.accountCreated: {
+      AppLanguage.en: 'Account created. You are signed in.',
+      AppLanguage.ar: 'تم إنشاء الحساب. لقد سجّلت الدخول.',
+      AppLanguage.fr: 'Compte créé. Vous êtes connecté.',
+    },
+    PromptId.authMissingFields: {
+      AppLanguage.en: 'Please type your email and your password first.',
+      AppLanguage.ar: 'يرجى كتابة بريدك الإلكتروني وكلمة المرور أولًا.',
+      AppLanguage.fr: "Veuillez d'abord saisir votre e-mail et votre mot de passe.",
+    },
+    PromptId.authWrongPassword: {
+      AppLanguage.en: 'The email or the password is not correct. Try again.',
+      AppLanguage.ar: 'البريد الإلكتروني أو كلمة المرور غير صحيحة. حاول مرة أخرى.',
+      AppLanguage.fr: "L'e-mail ou le mot de passe est incorrect. Réessayez.",
+    },
+    PromptId.authEmailInUse: {
+      AppLanguage.en: 'An account already exists with this email. Tap Sign in instead.',
+      AppLanguage.ar: 'يوجد حساب بهذا البريد الإلكتروني بالفعل. انقر على تسجيل الدخول بدلًا من ذلك.',
+      AppLanguage.fr: 'Un compte existe déjà avec cet e-mail. Touchez plutôt Se connecter.',
+    },
+    PromptId.authWeakPassword: {
+      AppLanguage.en: 'The password is too short. Use at least 6 characters.',
+      AppLanguage.ar: 'كلمة المرور قصيرة جدًا. استخدم 6 أحرف على الأقل.',
+      AppLanguage.fr: 'Le mot de passe est trop court. Utilisez au moins 6 caractères.',
+    },
+    PromptId.authBadEmail: {
+      AppLanguage.en: 'This email address is not valid. Check it and try again.',
+      AppLanguage.ar: 'عنوان البريد الإلكتروني غير صالح. تحقّق منه وحاول مرة أخرى.',
+      AppLanguage.fr: "Cette adresse e-mail n'est pas valide. Vérifiez-la et réessayez.",
+    },
+    PromptId.authTooMany: {
+      AppLanguage.en: 'Too many tries. Wait a few minutes, then try again.',
+      AppLanguage.ar: 'محاولات كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.',
+      AppLanguage.fr: 'Trop de tentatives. Attendez quelques minutes, puis réessayez.',
     },
     PromptId.tipsOpen: {
       AppLanguage.en: 'Here are five tips. Tap anywhere to describe what is in front of you. Double-tap to ask a question. Shake the phone to repeat. If something is in your way, the phone vibrates and warns you. If you cannot hear, hold two fingers on the screen for 3 seconds to switch to vibration mode. Tap Next at the bottom to continue.',
