@@ -23,3 +23,8 @@ __pycache__/
 # YOLO test results
 runs/
 server/*.jpg
+
+# Firebase app config (kept private)
+mobile/lib/firebase_options.dart
+mobile/firebase.json
+.firebaserc
