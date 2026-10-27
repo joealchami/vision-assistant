@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
@@ -9,7 +8,8 @@ import '../config.dart';
 /// Prepares a camera photo for the server, as the API contract asks:
 /// upright, JPEG, longest side 640 px.
 /// Runs in a background isolate (compute), so the camera never freezes.
-Future<Uint8List> preparePhoto(Uint8List cameraJpeg) => compute(_shrink, cameraJpeg);
+Future<Uint8List> preparePhoto(Uint8List cameraJpeg) =>
+    compute(_shrink, cameraJpeg);
 
 Uint8List _shrink(Uint8List jpeg) {
   final decoded = img.decodeJpg(jpeg);
@@ -25,8 +25,11 @@ Uint8List _shrink(Uint8List jpeg) {
   final small = longest <= maxSide
       ? upright
       : (upright.width >= upright.height
-          ? img.copyResize(upright, width: maxSide) // height follows, no stretching
-          : img.copyResize(upright, height: maxSide));
+            ? img.copyResize(
+                upright,
+                width: maxSide,
+              ) // height follows, no stretching
+            : img.copyResize(upright, height: maxSide));
 
   return img.encodeJpg(small, quality: 80);
 }
