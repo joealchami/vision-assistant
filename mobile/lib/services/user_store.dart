@@ -14,12 +14,12 @@ class UserStore {
   /// users/{uid}: the folder that holds everything of one user.
   static DocumentReference<Map<String, dynamic>> doc(String uid) => _db.collection('users').doc(uid);
 
-  /// Called once, right after "Create a new account".
+  /// Called once for a new account (email "Create a new account", or the first Google sign-in).
   static Future<void> createProfile(User user) async {
     try {
       await doc(user.uid).set({
         'email': user.email,
-        'name': null, // filled later from Settings or Google sign-in
+        'name': user.displayName, // from Google; null for email accounts
         'createdAt': FieldValue.serverTimestamp(),
         'settings': AppSettings.toMap(),
         'family': <String>[], // emails allowed to watch (step 6)

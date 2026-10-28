@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
+import 'dart:async';
+
 import '../app_settings.dart';
+import '../services/auth_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
+import '../voice/haptics.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/big_button.dart';
@@ -20,6 +24,8 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
+  bool _busy = false; // true while Google's page is open
+
   @override
   void initState() {
     super.initState();
@@ -36,11 +42,23 @@ class _SignInScreenState extends State<SignInScreen> {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EmailSignInScreen()));
   }
 
-  void _google() {
-    // Step 5.4 B adds Google sign-in (it needs extra Firebase setup first).
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Google sign-in comes in step 5.4 B. Use Sign in with email for now.')),
-    );
+  Future<void> _google() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final problem = await AuthService.signInWithGoogle();
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    final language = AppSettings.language;
+    if (problem == null) {
+      // The start router switches to the camera door by itself.
+      unawaited(Speaker.instance.say(VoicePrompts.get(PromptId.signinOk, language), priority: SpeechPriority.answer));
+      return;
+    }
+    final text = VoicePrompts.get(problem, language);
+    Haptics.error();
+    unawaited(Speaker.instance.say(text, priority: SpeechPriority.answer));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
@@ -104,15 +122,15 @@ class _SignInScreenState extends State<SignInScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   BigButton(
-                    label: 'Continue with Google',
+                    label: _busy ? 'Opening Google...' : 'Continue with Google',
                     icon: Icons.account_circle_outlined,
-                    onPressed: _google,
+                    onPressed: _busy ? null : _google,
                   ),
                   const SizedBox(height: 14),
                   BigButton(
                     label: 'Sign in with email',
                     variant: BigButtonVariant.secondary,
-                    onPressed: _openEmail,
+                    onPressed: _busy ? null : _openEmail,
                   ),
                   const SizedBox(height: 14),
                   ExcludeSemantics(

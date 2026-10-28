@@ -27,6 +27,8 @@ class PromptId {
   static const authWeakPassword = 'AUTH_WEAK_PASSWORD';
   static const authBadEmail = 'AUTH_BAD_EMAIL';
   static const authTooMany = 'AUTH_TOO_MANY';
+  static const googleCancelled = 'GOOGLE_CANCELLED';
+  static const authUseEmail = 'AUTH_USE_EMAIL';
 
   // Tips and options (first time only)
   static const tipsOpen = 'TIPS_OPEN';
@@ -135,6 +137,16 @@ class VoicePrompts {
       AppLanguage.en: 'Too many tries. Wait a few minutes, then try again.',
       AppLanguage.ar: 'محاولات كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.',
       AppLanguage.fr: 'Trop de tentatives. Attendez quelques minutes, puis réessayez.',
+    },
+    PromptId.googleCancelled: {
+      AppLanguage.en: 'Google sign-in was cancelled. Tap Continue with Google to try again.',
+      AppLanguage.ar: 'تم إلغاء تسجيل الدخول باستخدام Google. انقر على المتابعة باستخدام Google للمحاولة مرة أخرى.',
+      AppLanguage.fr: 'La connexion avec Google a été annulée. Touchez Continuer avec Google pour réessayer.',
+    },
+    PromptId.authUseEmail: {
+      AppLanguage.en: 'This email already has an account with a password. Tap Sign in with email instead.',
+      AppLanguage.ar: 'هذا البريد الإلكتروني لديه حساب بكلمة مرور. انقر على تسجيل الدخول بالبريد الإلكتروني بدلًا من ذلك.',
+      AppLanguage.fr: 'Cet e-mail a déjà un compte avec mot de passe. Touchez plutôt Se connecter par e-mail.',
     },
     PromptId.tipsOpen: {
       AppLanguage.en: 'Here are five tips. Tap anywhere to describe what is in front of you. Double-tap to ask a question. Shake the phone to repeat. If something is in your way, the phone vibrates and warns you. If you cannot hear, hold two fingers on the screen for 3 seconds to switch to vibration mode. Tap Next at the bottom to continue.',
