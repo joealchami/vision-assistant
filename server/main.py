@@ -1,77 +1,27 @@
 """
-Vision Assistant - AI server (FAKE version, step 2)
+Vision Assistant - AI server (step 4.3)
 
-Answers exactly like docs/api-contract.md, but with made-up scenes.
-Joe's app can connect to it now. In step 4 the fake scenes are
-replaced by the real AI (YOLO + depth + caption), and nothing
-changes for the app.
+/describe now uses the real YOLO (detector.py).
+/ask is still fake: Whisper + answers come in step 4.6.
+Answers follow docs/api-contract.md, so nothing changes for the app.
 """
 
-import random
+import io
 import time
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from PIL import Image, UnidentifiedImageError
 
-app = FastAPI(title="Vision Assistant server (fake)", version="1")
+import detector
+
+app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
 
-# ---------------------------------------------------------------
-# Fake scenes. "weight" = how often each one is picked.
-# ---------------------------------------------------------------
-SCENES = [
-    {
-        "weight": 6,
-        "text": {
-            "en": "In front of you: 1 table and 5 chairs. A chair is about 1 meter to your left.",
-            "ar": "أمامك طاولة واحدة و5 كراسٍ. يوجد كرسي على يسارك على بعد متر واحد تقريبًا.",
-            "fr": "Devant vous : 1 table et 5 chaises. Une chaise est à environ 1 mètre à votre gauche.",
-        },
-        "alert": None,
-        "objects": [
-            {"name": "Chair", "position": "left", "distance_m": 1.0,
-             "box": [0.08, 0.45, 0.26, 0.85], "hazard": False},
-            {"name": "Table", "position": "center", "distance_m": 2.0,
-             "box": [0.30, 0.42, 0.70, 0.70], "hazard": False},
-        ],
-    },
-    {
-        "weight": 3,
-        "text": {
-            "en": "A door on your right, about 3 meters away. The path is clear.",
-            "ar": "يوجد باب على يمينك على بعد 3 أمتار تقريبًا. الطريق خالٍ.",
-            "fr": "Une porte à votre droite, à environ 3 mètres. Le chemin est libre.",
-        },
-        "alert": None,
-        "objects": [
-            {"name": "Door", "position": "right", "distance_m": 3.0,
-             "box": [0.62, 0.15, 0.90, 0.90], "hazard": False},
-        ],
-    },
-    {
-        "weight": 1,
-        "text": {
-            "en": "Stairs going down in front of you.",
-            "ar": "يوجد درج نازل أمامك.",
-            "fr": "Un escalier qui descend devant vous.",
-        },
-        "alert": {
-            "level": "stop",
-            "text": {
-                "en": "Stop. Stairs going down, about 1 meter ahead.",
-                "ar": "توقّف. يوجد درج نازل أمامك على بعد متر واحد تقريبًا.",
-                "fr": "Arrêtez-vous. Un escalier descend, à environ 1 mètre devant vous.",
-            },
-        },
-        "objects": [
-            {"name": "Stairs", "position": "center", "distance_m": 1.0,
-             "box": [0.10, 0.55, 0.90, 0.95], "hazard": True},
-        ],
-    },
-]
-
+# Fake answer for /ask (Whisper + the caption model go here in step 4.6).
 FAKE_ANSWER = {
     "question": {
         "en": "Where is the door?",
@@ -85,8 +35,18 @@ FAKE_ANSWER = {
     },
 }
 
-# Remembers the last scene of each session, to fill "scene_changed".
-last_scene_of_session: dict[str, int] = {}
+# Remembers what was seen last in each session, to fill "scene_changed".
+last_scene_of_session: dict[str, list] = {}
+
+
+# ---------------------------------------------------------------
+# Warm-up: the first YOLO run is always slow, so do it at startup,
+# not on the user's first photo.
+# ---------------------------------------------------------------
+@app.on_event("startup")
+def warm_up():
+    detector.detect(Image.new("RGB", (640, 480)))
+    print("YOLO ready")
 
 
 # ---------------------------------------------------------------
@@ -119,6 +79,21 @@ def elapsed_ms(start: float) -> int:
     return round((time.perf_counter() - start) * 1000)
 
 
+def open_photo(data: bytes) -> Image.Image:
+    """Bytes from the phone -> a picture YOLO can read."""
+    if not data:
+        raise error(400, "bad_image", "The photo is empty.")
+    try:
+        return Image.open(io.BytesIO(data)).convert("RGB")
+    except UnidentifiedImageError:
+        raise error(400, "bad_image", "This is not a photo (JPEG or PNG).")
+
+
+def scene_signature(objects: list) -> list:
+    """What is where, e.g. [('chair','left'), ('table','center')]. Used for scene_changed."""
+    return sorted((o["name"], o["position"]) for o in objects)
+
+
 # ---------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------
@@ -136,28 +111,23 @@ async def describe(
 ):
     start = time.perf_counter()
     check_language(language)
+    photo = open_photo(await image.read())
 
-    photo = await image.read()
-    if not photo:
-        raise error(400, "bad_image", "The photo is empty.")
+    # Real AI: YOLO runs in a separate thread so the server stays responsive.
+    yolo_start = time.perf_counter()
+    objects = await run_in_threadpool(detector.detect, photo)
+    yolo_ms = elapsed_ms(yolo_start)
 
-    # Pick a fake scene (the real AI goes here in step 4).
-    index = random.choices(range(len(SCENES)), weights=[s["weight"] for s in SCENES])[0]
-    scene = SCENES[index]
-
-    scene_changed = last_scene_of_session.get(session_id) != index
-    last_scene_of_session[session_id] = index
-
-    alert = None
-    if scene["alert"] is not None:
-        alert = {"level": scene["alert"]["level"], "text": scene["alert"]["text"][language]}
+    signature = scene_signature(objects)
+    scene_changed = last_scene_of_session.get(session_id) != signature
+    last_scene_of_session[session_id] = signature
 
     return {
-        "text": scene["text"][language],
+        "text": detector.build_text(objects, language),
         "scene_changed": scene_changed,
-        "alert": alert,
-        "objects": scene["objects"],
-        "timing_ms": {"total": elapsed_ms(start)},
+        "alert": detector.build_alert(objects, language),
+        "objects": objects,
+        "timing_ms": {"yolo": yolo_ms, "total": elapsed_ms(start)},
     }
 
 
@@ -176,7 +146,7 @@ async def ask(
     if not await audio.read():
         raise error(400, "bad_audio", "The recording is empty.")
 
-    # Fake answer (Whisper + the caption model go here in step 4).
+    # Still fake (Whisper + the caption model go here in step 4.6).
     return {
         "question": FAKE_ANSWER["question"][language],
         "text": FAKE_ANSWER["text"][language],
