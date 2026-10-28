@@ -1,7 +1,7 @@
 """
-Vision Assistant - AI server (step 4.3)
+Vision Assistant - AI server (step 4.4)
 
-/describe now uses the real YOLO (detector.py).
+/describe uses the real AI: YOLO (what + where) and Depth Anything (how far).
 /ask is still fake: Whisper + answers come in step 4.6.
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 
+import depth
 import detector
 
 app = FastAPI(title="Vision Assistant server", version="1")
@@ -40,13 +41,15 @@ last_scene_of_session: dict[str, list] = {}
 
 
 # ---------------------------------------------------------------
-# Warm-up: the first YOLO run is always slow, so do it at startup,
-# not on the user's first photo.
+# Warm-up: the first run of each model is always slow, so do it at
+# startup, not on the user's first photo.
 # ---------------------------------------------------------------
 @app.on_event("startup")
 def warm_up():
-    detector.detect(Image.new("RGB", (640, 480)))
-    print("YOLO ready")
+    blank = Image.new("RGB", (640, 480))
+    detector.detect(blank)
+    depth.depth_map(blank)
+    print("YOLO + depth ready")
 
 
 # ---------------------------------------------------------------
@@ -80,7 +83,7 @@ def elapsed_ms(start: float) -> int:
 
 
 def open_photo(data: bytes) -> Image.Image:
-    """Bytes from the phone -> a picture YOLO can read."""
+    """Bytes from the phone -> a picture the models can read."""
     if not data:
         raise error(400, "bad_image", "The photo is empty.")
     try:
@@ -113,10 +116,19 @@ async def describe(
     check_language(language)
     photo = open_photo(await image.read())
 
-    # Real AI: YOLO runs in a separate thread so the server stays responsive.
+    # Real AI: YOLO (what + where), then depth (how far).
+    # Separate thread = the server stays responsive while the models work.
     yolo_start = time.perf_counter()
     objects = await run_in_threadpool(detector.detect, photo)
     yolo_ms = elapsed_ms(yolo_start)
+
+    depth_start = time.perf_counter()
+    dmap = await run_in_threadpool(depth.depth_map, photo)
+    depth_ms = elapsed_ms(depth_start)
+
+    depth.add_distances(objects, dmap)
+    detector.update_hazards(objects)
+    front = depth.closest_in_front(dmap)
 
     signature = scene_signature(objects)
     scene_changed = last_scene_of_session.get(session_id) != signature
@@ -125,9 +137,9 @@ async def describe(
     return {
         "text": detector.build_text(objects, language),
         "scene_changed": scene_changed,
-        "alert": detector.build_alert(objects, language),
+        "alert": detector.build_alert(objects, language, front),
         "objects": objects,
-        "timing_ms": {"yolo": yolo_ms, "total": elapsed_ms(start)},
+        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": elapsed_ms(start)},
     }
 
 

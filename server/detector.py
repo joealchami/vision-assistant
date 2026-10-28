@@ -1,4 +1,4 @@
-"""Step 4.3: real object detection with YOLO, used by /describe.
+"""Step 4.3 + 4.4: real object detection with YOLO, sentences and alerts for /describe.
 
 Test alone:  python detector.py "C:\\path\\to\\photo.jpg" en
 """
@@ -28,7 +28,7 @@ MAPPING = {
     "Couch": "couch", "Traffic sign": "sign", "Stop sign": "sign",
 }
 
-# Things that block the way when they are in front and close (big in the photo)
+# Things that block the way when they are in front and close
 OBSTACLES = {"person", "chair", "table", "car", "bus", "truck", "motorcycle",
              "bicycle", "pole", "tree", "bench", "bin", "cone", "couch"}
 
@@ -64,10 +64,25 @@ WHERE = {
 }
 NOTHING = {"en": "Nothing detected.", "ar": "لا يوجد شيء أمامك.", "fr": "Rien détecté."}
 AND = {"en": " and ", "ar": " و", "fr": " et "}
-STOP = {"en": "Stop! Stairs in front of you.", "ar": "قف! يوجد درج أمامك.", "fr": "Stop ! Escalier devant vous."}
+SEP = {"en": ", ", "ar": "، ", "fr": ", "}
+DIST = {"en": "about {} meters", "ar": "على بعد {} متر تقريبًا", "fr": "à environ {} mètres"}
+
+STOP = {"en": "Stop! Stairs in front of you.",
+        "ar": "قف! يوجد درج أمامك.",
+        "fr": "Stop ! Escalier devant vous."}
+STOP_AT = {"en": "Stop! Stairs in front of you, about {} meters.",
+           "ar": "قف! يوجد درج أمامك على بعد {} متر تقريبًا.",
+           "fr": "Stop ! Escalier devant vous, à environ {} mètres."}
 CAREFUL = {"en": "Careful: {} very close in front of you.",
            "ar": "انتبه: {} قريب جداً أمامك.",
            "fr": "Attention : {} très proche devant vous."}
+WALL_TEXT = {"en": "Careful: something very close in front of you.",
+             "ar": "انتبه: يوجد شيء قريب جداً أمامك.",
+             "fr": "Attention : quelque chose de très proche devant vous."}
+
+NEAR = 1.5        # meters: obstacle in front closer than this = Careful
+STAIRS_STOP = 3   # meters: stairs closer than this = Stop
+WALL = 0.7        # meters: anything straight ahead closer than this = Careful
 
 
 def position_of(left, right):
@@ -90,42 +105,71 @@ def detect(image):
             continue                      # House, Plant... not useful for a blind user
         left, top, right, bottom = [round(float(v), 3) for v in box.xyxyn[0]]
         pos = position_of(left, right)
-        big = (bottom - top) > 0.4        # takes more than 40% of the photo height = close
+        big = (bottom - top) > 0.4        # first guess, before we know the meters
         hazard = name == "stairs" or (name in OBSTACLES and pos == "center" and big)
         objects.append({
             "name": name,
             "position": pos,
-            "distance_m": None,           # filled in step 4.4 (depth)
+            "distance_m": None,           # filled by depth.add_distances
             "box": [left, top, right, bottom],
             "hazard": hazard,
         })
     return objects
 
 
+def meters(d):
+    """1.0 -> '1', 1.5 -> '1.5'"""
+    return f"{d:g}"
+
+
+def update_hazards(objects):
+    """Once distances are known, use real meters instead of the box size."""
+    for o in objects:
+        if o["distance_m"] is not None and o["name"] in OBSTACLES:
+            o["hazard"] = o["position"] == "center" and o["distance_m"] <= NEAR
+    return objects
+
+
 def build_text(objects, lang="en"):
-    """'In front of you: 1 table and 5 chairs. On your left: 1 door.'"""
+    """'In front of you: 1 table and 5 chairs, about 1.5 meters. On your left: 1 door, about 3 meters.'"""
     lang = lang if lang in NAMES else "en"
     if not objects:
         return NOTHING[lang]
     parts = []
     for pos in ("center", "left", "right"):
-        counts = Counter(o["name"] for o in objects if o["position"] == pos)
-        if not counts:
+        group = [o for o in objects if o["position"] == pos]
+        if not group:
             continue
+        counts = Counter(o["name"] for o in group)
         items = [f"{n} {NAMES[lang][name][0 if n == 1 else 1]}" for name, n in counts.most_common()]
         listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + AND[lang] + items[-1]
+        dists = [o["distance_m"] for o in group if o["distance_m"] is not None]
+        if dists:                                   # the closest one in this direction
+            listed += SEP[lang] + DIST[lang].format(meters(min(dists)))
         parts.append(f"{WHERE[lang][pos]}: {listed}.")
     return " ".join(parts)
 
 
-def build_alert(objects, lang="en"):
-    """Stop for stairs, Careful for a close obstacle in front, else None."""
+def build_alert(objects, lang="en", closest_front=None):
+    """Stop for close stairs, Careful for a close obstacle or a wall, else None."""
     lang = lang if lang in NAMES else "en"
-    if any(o["name"] == "stairs" for o in objects):
-        return {"level": "stop", "text": STOP[lang]}
-    close = [o for o in objects if o["hazard"]]
+
+    stairs = [o["distance_m"] for o in objects if o["name"] == "stairs"]
+    if stairs:
+        known = [d for d in stairs if d is not None]
+        d = min(known) if known else None
+        if d is None:
+            return {"level": "stop", "text": STOP[lang]}
+        if d <= STAIRS_STOP:
+            return {"level": "stop", "text": STOP_AT[lang].format(meters(d))}
+
+    close = [o for o in objects if o["hazard"] and o["name"] != "stairs"]
     if close:
-        return {"level": "careful", "text": CAREFUL[lang].format(NAMES[lang][close[0]["name"]][0])}
+        nearest = min(close, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)
+        return {"level": "careful", "text": CAREFUL[lang].format(NAMES[lang][nearest["name"]][0])}
+
+    if closest_front is not None and closest_front < WALL:
+        return {"level": "careful", "text": WALL_TEXT[lang]}
     return None
 
 

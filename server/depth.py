@@ -1,0 +1,65 @@
+"""Step 4.4: distance in meters with Depth Anything V2 (small, indoor).
+
+Test alone:  python depth.py "C:\\path\\to\\photo.jpg"
+"""
+import sys
+import time
+
+import numpy as np
+from PIL import Image
+from transformers import pipeline
+
+# "Metric" = gives real meters. Indoor version (rooms, corridors, stairs).
+MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+
+estimator = pipeline("depth-estimation", model=MODEL, device=-1)   # -1 = CPU
+
+
+def depth_map(image: Image.Image) -> np.ndarray:
+    """One photo -> a grid of distances in meters (one number per pixel)."""
+    out = estimator(image)
+    return out["predicted_depth"].squeeze().cpu().numpy()
+
+
+def distance_of(depth: np.ndarray, box) -> float:
+    """Distance of one object, from its box [left, top, right, bottom] (0..1)."""
+    h, w = depth.shape
+    left, top, right, bottom = box
+    x1, x2 = int(left * w), max(int(right * w), int(left * w) + 1)
+    y1, y2 = int(top * h), max(int(bottom * h), int(top * h) + 1)
+    inside = depth[y1:y2, x1:x2]
+    # 30th percentile: the closer part of the box, ignoring the background behind the object
+    meters = float(np.percentile(inside, 30))
+    return round(meters * 2) / 2          # round to 0.5 m: "about 1.5 meters"
+
+
+def add_distances(objects: list, depth: np.ndarray) -> list:
+    """Fill distance_m for every object YOLO found."""
+    for o in objects:
+        o["distance_m"] = distance_of(depth, o["box"])
+    return objects
+
+
+def closest_in_front(depth: np.ndarray) -> float:
+    """Closest distance straight ahead, at chest height (not the floor at your feet).
+    Used for 'something very close in front of you' even when YOLO finds nothing (a wall)."""
+    h, w = depth.shape
+    ahead = depth[h // 5: h // 2, w // 3: 2 * w // 3]
+    return float(np.percentile(ahead, 10))
+
+
+if __name__ == "__main__":
+    import detector
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    photo = Image.open(sys.argv[1]).convert("RGB")
+    depth_map(photo)                      # warm-up
+    start = time.time()
+    depth = depth_map(photo)
+    depth_ms = round((time.time() - start) * 1000)
+
+    objects = add_distances(detector.detect(photo), depth)
+    for o in objects:
+        print(f"{o['name']:<14} {o['position']:<7} about {o['distance_m']} m")
+    print(f"Closest straight ahead: {closest_in_front(depth):.1f} m")
+    print("Depth time:", depth_ms, "ms")
