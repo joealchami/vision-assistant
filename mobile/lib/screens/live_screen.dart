@@ -8,6 +8,7 @@ import '../app_settings.dart';
 import '../config.dart';
 import '../services/describe_api.dart';
 import '../services/photo_tools.dart';
+import '../services/session_store.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
@@ -52,8 +53,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _serverDown = false; // true after a failed request, so we speak the problem only once
   bool _sceneNotSpokenYet = false; // a new scene arrived while the app was speaking: say it next time
 
-  /// One id per opening of the camera. Firebase will use the same format (step 5).
-  final String _sessionId = _newSessionId();
+  /// One id per opening of the camera, e.g. "2026-10-28_12-40-05".
+  /// The same id names the session in Firebase (step 5.5).
+  String _sessionId = '';
 
   String get _language => AppSettings.language.name; // "en", "ar" or "fr"
   String _prompt(String id) => VoicePrompts.get(id, AppSettings.language);
@@ -69,6 +71,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopLoop();
+    SessionStore.end(); // the camera closes: the session ends in Firebase
     _camera?.dispose();
     Speaker.instance.stop();
     super.dispose();
@@ -85,6 +88,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final camera = _camera;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _stopLoop();
+      SessionStore.end(); // app in the background: this session is over
       if (camera != null) {
         _camera = null;
         camera.dispose();
@@ -124,6 +128,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
       await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
       unawaited(Speaker.instance.say(liveStart, priority: SpeechPriority.answer));
+
+      // A new session starts every time the camera opens (and after the background).
+      _sessionId = _newSessionId();
+      SessionStore.start(_sessionId);
       _startLoop();
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
@@ -221,6 +229,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final newAlert = result.alertLevel != null && result.alertText != _alertText;
     final speakScene = result.sceneChanged || _sceneNotSpokenYet || trigger == 'tap' || hadAlert;
 
+    // Count each NEW description once in Firebase (not the repeats).
+    if (result.alertLevel == null && (result.sceneChanged || trigger == 'tap' || hadAlert)) {
+      SessionStore.countDescription(result.text);
+    }
+
     setState(() {
       _objects = result.objects; // rule 3: always draw the objects
       _alertLevel = result.alertLevel;
@@ -237,6 +250,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // Rule 1: an alert interrupts everything. Only once per alert, not every 2 seconds.
     if (result.alertLevel != null) {
       if (newAlert || trigger == 'tap') {
+        SessionStore.countAlert(result.alertText!);
         result.alertLevel == AlertLevel.stop ? Haptics.stop() : Haptics.careful();
         unawaited(Speaker.instance.say(result.alertText!, priority: SpeechPriority.alert));
       }

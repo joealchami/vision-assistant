@@ -1,0 +1,101 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+
+import '../app_settings.dart';
+import 'auth_service.dart';
+import 'user_store.dart';
+
+/// Saves each camera session in Firestore:
+///   users/{uid}/sessions/{sessionId}
+///
+/// The app writes: start, counts, the last sentence, and the end.
+/// The server will add each event inside the session (step 5.6).
+///
+/// Writes never block the camera: Firestore keeps them on the phone
+/// and sends them as soon as there is internet.
+class SessionStore {
+  SessionStore._();
+
+  static DocumentReference<Map<String, dynamic>>? _current;
+  static Timer? _heartbeat;
+
+  /// "Still live" signal every 30 s. If the app is killed without closing the
+  /// session, the web sees lastAt getting old and stops showing it as live.
+  static const _heartbeatEvery = Duration(seconds: 30);
+
+  static void start(String sessionId) {
+    final user = AuthService.currentUser;
+    if (user == null) return; // not signed in: nothing to save
+    end(); // close any session still open
+
+    final profile = UserStore.doc(user.uid);
+    final session = profile.collection('sessions').doc(sessionId);
+    _current = session;
+
+    // Make sure the profile exists (also for accounts made before step 5.5).
+    _write(() => profile.set({
+          'email': user.email,
+          'lastSeenAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true)));
+
+    _write(() => session.set({
+          'startedAt': FieldValue.serverTimestamp(),
+          'endedAt': null,
+          'language': AppSettings.language.name,
+          'device': defaultTargetPlatform.name, // "android" / "iOS"
+          'live': true,
+          'lastAt': FieldValue.serverTimestamp(),
+          'lastText': null,
+          'counts': {'descriptions': 0, 'questions': 0, 'alerts': 0},
+        }));
+
+    _heartbeat = Timer.periodic(_heartbeatEvery, (_) {
+      _update({'lastAt': FieldValue.serverTimestamp()});
+    });
+    debugPrint('Vision Assistant: session $sessionId started');
+  }
+
+  /// A new description was spoken and shown.
+  static void countDescription(String text) => _update({
+        'counts.descriptions': FieldValue.increment(1),
+        'lastText': text,
+        'lastAt': FieldValue.serverTimestamp(),
+      });
+
+  /// A new alert (Stop or Careful).
+  static void countAlert(String text) => _update({
+        'counts.alerts': FieldValue.increment(1),
+        'lastText': text,
+        'lastAt': FieldValue.serverTimestamp(),
+      });
+
+  /// The camera closed or the app went to the background.
+  static void end() {
+    final session = _current;
+    if (session == null) return;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _current = null;
+    _write(() => session.update({
+          'endedAt': FieldValue.serverTimestamp(),
+          'live': false,
+        }));
+    debugPrint('Vision Assistant: session ${session.id} ended');
+  }
+
+  static void _update(Map<String, Object?> data) {
+    final session = _current;
+    if (session == null) return;
+    _write(() => session.update(data));
+  }
+
+  /// Runs a write in the background and only logs problems, so a Firebase
+  /// problem never stops the camera or the voice.
+  static void _write(Future<void> Function() action) {
+    unawaited(action().catchError((Object e) {
+      debugPrint('Vision Assistant: Firestore problem $e');
+    }));
+  }
+}

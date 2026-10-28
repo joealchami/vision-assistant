@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../voice/voice_prompts.dart';
+import 'user_store.dart';
 
 /// The only file that talks to Firebase Authentication.
 ///
@@ -22,8 +25,13 @@ class AuthService {
       _run(() => _auth.signInWithEmailAndPassword(email: email.trim(), password: password));
 
   /// Creates a new account (and signs in). Same return value as [signIn].
-  static Future<String?> createAccount(String email, String password) =>
-      _run(() => _auth.createUserWithEmailAndPassword(email: email.trim(), password: password));
+  /// Also creates the user's profile in Firestore (users/{uid}).
+  static Future<String?> createAccount(String email, String password) async {
+    final problem = await _run(() => _auth.createUserWithEmailAndPassword(email: email.trim(), password: password));
+    final user = _auth.currentUser;
+    if (problem == null && user != null) unawaited(UserStore.createProfile(user));
+    return problem;
+  }
 
   static Future<void> signOut() => _auth.signOut();
 
