@@ -1,4 +1,4 @@
-"""Step 4.3 + 4.4: real object detection with YOLO, sentences and alerts for /describe.
+"""Step 4.3 + 4.4 + 4.5b: object detection with YOLO, sentences and alerts for /describe.
 
 Test alone:  python detector.py "C:\\path\\to\\photo.jpg" en
 """
@@ -8,14 +8,15 @@ from collections import Counter
 
 from ultralytics import YOLO
 
-# Pretrained model for now (Open Images, 601 classes).
-# In 4.5b we replace it with our own trained model (18 classes).
-MODEL_PATH = "yolov8n-oiv7.pt"
+# Our own model, trained on our 18 classes (step 4.5b).
+# To compare with the old pretrained one, put back: "yolov8n-oiv7.pt"
+MODEL_PATH = "nav_v1.pt"
 CONF = 0.30          # ignore detections YOLO is less than 30% sure about
 
 model = YOLO(MODEL_PATH)   # loaded once, when the server starts
 
-# Open Images name -> our class name. Everything else is ignored.
+# Only for the old model: Open Images name -> our class name.
+# Our own model already gives our names directly.
 MAPPING = {
     "Person": "person", "Man": "person", "Woman": "person", "Boy": "person", "Girl": "person",
     "Chair": "chair",
@@ -86,7 +87,9 @@ WALL = 0.7        # meters: anything straight ahead closer than this = Careful
 
 
 def position_of(left, right):
-    """Left, center or right, from the middle of the box (0 = left edge, 1 = right edge)."""
+    """Left, center or right. A wide object that covers the middle of the photo is in front of you."""
+    if left < 0.5 < right:
+        return "center"
     cx = (left + right) / 2
     if cx < 0.33:
         return "left"
@@ -100,7 +103,8 @@ def detect(image):
     result = model(image, imgsz=640, conf=CONF, verbose=False)[0]
     objects = []
     for box in result.boxes:
-        name = MAPPING.get(result.names[int(box.cls)])
+        raw = result.names[int(box.cls)]
+        name = raw if raw in NAMES["en"] else MAPPING.get(raw)   # our model: our names; old model: mapping
         if name is None:
             continue                      # House, Plant... not useful for a blind user
         left, top, right, bottom = [round(float(v), 3) for v in box.xyxyn[0]]
@@ -181,6 +185,7 @@ if __name__ == "__main__":
     start = time.time()
     objs = detect(photo)
     ms = round((time.time() - start) * 1000)
+    print("Model:", MODEL_PATH)
     for o in objs:
         print(o)
     print("Text :", build_text(objs, lang))
