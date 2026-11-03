@@ -2,31 +2,87 @@ import 'config.dart';
 import 'voice/speaker.dart';
 import 'voice/voice_prompts.dart';
 
-/// The user's choices (language, speed, ...).
+/// How the user receives information (design: "Receive information by").
+enum ReceiveBy { voice, vibration, both }
+
+/// How the user asks a question (design: "To ask a question").
+enum AskMode { doubleTap, holdButton, volumeButton }
+
+/// The user's choices.
 ///
-/// For now they live in memory, with safe defaults.
-/// Since step 5.5 a copy is saved in the user's Firestore profile
-/// (users/{uid}.settings); reading them back from Firebase comes with
-/// the Settings screen (step 6), so the web dashboard can change them too.
+/// Chosen once in "Choose your options" (first time), changed later in Settings.
+/// Saved in the user's Firestore profile (users/{uid}.settings) and loaded every
+/// time the app opens, so they follow the user to another phone and the web
+/// dashboard can show and change them.
 class AppSettings {
   AppSettings._();
 
   static AppLanguage language = AppLanguage.en;
   static SpeechSpeed speechSpeed = SpeechSpeed.normal;
+  static ReceiveBy receiveBy = ReceiveBy.voice;
+  static AskMode askMode = AskMode.doubleTap;
 
-  /// Security option in Settings, OFF by default:
-  /// show "Start the camera?" each time the app opens.
+  /// Seconds between automatic descriptions. 0 = off (the user taps to describe).
+  static int describeEverySec = AppConfig.describeEvery.inSeconds;
+
+  /// Security option, OFF by default: "Start the camera?" each time the app opens.
   static bool askBeforeStartingCamera = false;
 
-  /// Vibration mode for users who cannot hear (built in a later step).
-  static bool vibrationMode = false;
+  /// Family members listed in the profile may watch live sessions from the web.
+  static bool letFamilyWatch = true;
+
+  /// True after Tips and Options were done once (first-time screens).
+  static bool setupDone = false;
+
+  /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
+  static bool get vibrationMode => receiveBy != ReceiveBy.voice;
+
+  /// False only when the user chose "Vibration" alone.
+  static bool get speaks => receiveBy != ReceiveBy.vibration;
 
   /// The settings as saved in Firestore (docs/firebase-structure.md).
   static Map<String, Object> toMap() => {
         'language': language.name,
         'speed': speechSpeed.name,
-        'intervalSec': AppConfig.describeEvery.inSeconds,
+        'receiveBy': receiveBy.name,
         'vibration': vibrationMode,
+        'askMode': askMode.name,
+        'intervalSec': describeEverySec,
         'askBeforeStartingCamera': askBeforeStartingCamera,
+        'letFamilyWatch': letFamilyWatch,
+        'setupDone': setupDone,
       };
+
+  /// Reads the settings saved in Firestore. Anything missing keeps its default.
+  static void fromMap(Map<String, dynamic>? map) {
+    if (map == null) return;
+    language = _byName(AppLanguage.values, map['language'], language);
+    speechSpeed = _byName(SpeechSpeed.values, map['speed'], speechSpeed);
+    receiveBy = _byName(ReceiveBy.values, map['receiveBy'], receiveBy);
+    askMode = _byName(AskMode.values, map['askMode'], askMode);
+    final interval = map['intervalSec'];
+    if (interval is int && interval >= 0) describeEverySec = interval;
+    askBeforeStartingCamera = map['askBeforeStartingCamera'] as bool? ?? askBeforeStartingCamera;
+    letFamilyWatch = map['letFamilyWatch'] as bool? ?? letFamilyWatch;
+    setupDone = map['setupDone'] as bool? ?? setupDone;
+  }
+
+  /// Back to the defaults (used after Sign out, so the next user starts clean).
+  static void reset() {
+    language = AppLanguage.en;
+    speechSpeed = SpeechSpeed.normal;
+    receiveBy = ReceiveBy.voice;
+    askMode = AskMode.doubleTap;
+    describeEverySec = AppConfig.describeEvery.inSeconds;
+    askBeforeStartingCamera = false;
+    letFamilyWatch = true;
+    setupDone = false;
+  }
+
+  static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {
+    for (final v in values) {
+      if (v.name == name) return v;
+    }
+    return fallback;
+  }
 }

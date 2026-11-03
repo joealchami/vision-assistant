@@ -123,7 +123,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         _camera = controller;
         _cameraError = null;
         _text = liveStart;
-        _status = 'Auto · every 2 seconds';
+        _status = _autoStatus;
       });
 
       await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
@@ -142,10 +142,19 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   // The photo loop: every 2 seconds, and on tap
   // =====================================================================
 
+  /// Automatic photos at the speed chosen in Options / Settings.
+  /// "Off" = no automatic photos: the user taps to describe.
   void _startLoop() {
     _everyTwoSeconds?.cancel();
-    _everyTwoSeconds = Timer.periodic(AppConfig.describeEvery, (_) => _describe(trigger: 'auto'));
+    _everyTwoSeconds = null;
+    final seconds = AppSettings.describeEverySec;
+    if (seconds <= 0) return;
+    _everyTwoSeconds = Timer.periodic(Duration(seconds: seconds), (_) => _describe(trigger: 'auto'));
   }
+
+  String get _autoStatus => AppSettings.describeEverySec <= 0
+      ? 'Tap the screen to describe'
+      : 'Auto · every ${AppSettings.describeEverySec} seconds';
 
   void _stopLoop() {
     _everyTwoSeconds?.cancel();

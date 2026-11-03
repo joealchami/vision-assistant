@@ -28,3 +28,5 @@ server/*.jpg
 mobile/lib/firebase_options.dart
 mobile/firebase.json
 .firebaserc
+
+firebase_options.dart
