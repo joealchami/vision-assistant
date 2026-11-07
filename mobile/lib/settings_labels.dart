@@ -1,4 +1,5 @@
 import 'app_settings.dart';
+import 'voice/morse.dart';
 import 'voice/speaker.dart';
 import 'voice/voice_prompts.dart';
 
@@ -29,6 +30,12 @@ class SettingsLabels {
     SpeechSpeed.slow: 'Slow',
     SpeechSpeed.normal: 'Normal',
     SpeechSpeed.fast: 'Fast',
+  };
+
+  static const morseSpeed = {
+    MorseSpeed.slow: 'Slow',
+    MorseSpeed.normal: 'Normal',
+    MorseSpeed.fast: 'Fast',
   };
 
   static const detail = {

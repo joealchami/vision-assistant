@@ -8,11 +8,13 @@ import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
+import '../voice/morse.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/ask_mode_choice.dart';
 import '../widgets/option_choice.dart';
 import '../widgets/option_switch.dart';
+import 'morse_screen.dart';
 import 'tips_screen.dart';
 
 /// Design screen 8: Settings.
@@ -28,16 +30,12 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   /// Remembers the interval when "Describe automatically" is switched off and on again.
   late int _lastInterval =
-      SettingsLabels.intervals.contains(AppSettings.describeEverySec)
-      ? AppSettings.describeEverySec
-      : 2;
+      SettingsLabels.intervals.contains(AppSettings.describeEverySec) ? AppSettings.describeEverySec : 2;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _say(PromptId.settingsOpen),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _say(PromptId.settingsOpen));
   }
 
   void _say(String promptId, [Map<String, String> values = const {}]) {
@@ -51,10 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _change(VoidCallback apply, String setting, String value) async {
     setState(apply);
     SettingsStore.save();
-    await Speaker.instance.configure(
-      language: AppSettings.language,
-      speed: AppSettings.speechSpeed,
-    );
+    await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
     _say(PromptId.settingChanged, {'setting': setting, 'value': value});
   }
 
@@ -65,13 +60,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.of(context).pop(true); // the live screen does the sign out
   }
 
+  void _openMorse() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MorseScreen()));
+  }
+
+  /// "DOOR L 2" at this speed takes about N seconds (shown under the speed choice).
+  String _exampleSeconds(MorseSpeed speed) =>
+      (Morse.durationMs('DOOR L 2', speed) / 1000).round().toString();
+
   void _hearGuide() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (routeContext) =>
-            TipsScreen(onNext: () => Navigator.of(routeContext).pop()),
-      ),
-    );
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (routeContext) => TipsScreen(onNext: () => Navigator.of(routeContext).pop()),
+    ));
   }
 
   @override
@@ -82,12 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpace.s4,
-            AppSpace.s5,
-            AppSpace.s4,
-            AppSpace.s8,
-          ),
+          padding: const EdgeInsets.fromLTRB(AppSpace.s4, AppSpace.s5, AppSpace.s4, AppSpace.s8),
           children: [
             // ---------- Header: back + title ----------
             Row(
@@ -104,11 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(18),
                         onTap: () => Navigator.of(context).pop(false),
-                        child: const Icon(
-                          AppIcons.back,
-                          color: AppColors.white,
-                          size: 30,
-                        ),
+                        child: const Icon(AppIcons.back, color: AppColors.white, size: 30),
                       ),
                     ),
                   ),
@@ -116,10 +107,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(width: 14),
                 Semantics(
                   header: true,
-                  child: Text(
-                    'Settings',
-                    style: AppText.mTitle.copyWith(color: AppColors.navy),
-                  ),
+                  child: Text('Settings', style: AppText.mTitle.copyWith(color: AppColors.navy)),
                 ),
               ],
             ),
@@ -130,11 +118,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               options: AppLanguage.values,
               labelOf: (v) => SettingsLabels.language[v]!,
               selected: AppSettings.language,
-              onChanged: (v) => _change(
-                () => AppSettings.language = v,
-                'Language',
-                SettingsLabels.language[v]!,
-              ),
+              onChanged: (v) => _change(() => AppSettings.language = v, 'Language', SettingsLabels.language[v]!),
             ),
             _gap,
             OptionChoice<SpeechSpeed>(
@@ -142,20 +126,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               options: SpeechSpeed.values,
               labelOf: (v) => SettingsLabels.speed[v]!,
               selected: AppSettings.speechSpeed,
-              onChanged: (v) => _change(
-                () => AppSettings.speechSpeed = v,
-                'Speaking speed',
-                SettingsLabels.speed[v]!,
-              ),
+              onChanged: (v) => _change(() => AppSettings.speechSpeed = v, 'Speaking speed', SettingsLabels.speed[v]!),
             ),
             _gap,
             AskModeChoice(
               selected: AppSettings.askMode,
-              onChanged: (v) => _change(
-                () => AppSettings.askMode = v,
-                'To ask a question',
-                SettingsLabels.askMode[v]!,
-              ),
+              onChanged: (v) => _change(() => AppSettings.askMode = v, 'To ask a question', SettingsLabels.askMode[v]!),
             ),
             _gap,
             OptionSwitch(
@@ -175,14 +151,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 options: SettingsLabels.intervals,
                 labelOf: (v) => 'Every $v s',
                 selected: _lastInterval,
-                onChanged: (v) => _change(
-                  () {
-                    _lastInterval = v;
-                    AppSettings.describeEverySec = v;
-                  },
-                  'Describe automatically',
-                  'every $v seconds',
-                ),
+                onChanged: (v) => _change(() {
+                  _lastInterval = v;
+                  AppSettings.describeEverySec = v;
+                }, 'Describe automatically', 'every $v seconds'),
               ),
             ],
             _gap,
@@ -191,32 +163,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               options: Detail.values,
               labelOf: (v) => SettingsLabels.detail[v]!,
               selected: AppSettings.detail,
-              onChanged: (v) => _change(
-                () => AppSettings.detail = v,
-                'How much to say',
-                SettingsLabels.detail[v]!,
-              ),
+              onChanged: (v) => _change(() => AppSettings.detail = v, 'How much to say', SettingsLabels.detail[v]!),
             ),
             _gap,
             OptionSwitch(
               title: 'Obstacle alerts',
               hint: 'Warns about stairs, walls and objects in your way',
               value: AppSettings.obstacleAlerts,
-              onChanged: (v) => _change(
-                () => AppSettings.obstacleAlerts = v,
-                'Obstacle alerts',
-                _onOff(v),
-              ),
+              onChanged: (v) => _change(() => AppSettings.obstacleAlerts = v, 'Obstacle alerts', _onOff(v)),
             ),
             _gap,
             OptionSwitch(
               title: 'Vibration',
               value: AppSettings.vibrate,
-              onChanged: (v) => _change(
-                () => AppSettings.vibrate = v,
-                'Vibration',
-                _onOff(v),
-              ),
+              onChanged: (v) => _change(() => AppSettings.vibrate = v, 'Vibration', _onOff(v)),
             ),
             _gap,
             OptionSwitch(
@@ -236,11 +196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Let family watch live',
               hint: 'You hear who starts watching',
               value: AppSettings.letFamilyWatch,
-              onChanged: (v) => _change(
-                () => AppSettings.letFamilyWatch = v,
-                'Let family watch live',
-                _onOff(v),
-              ),
+              onChanged: (v) => _change(() => AppSettings.letFamilyWatch = v, 'Let family watch live', _onOff(v)),
             ),
             _gap,
             _rowButton('Hear the guide again', _hearGuide),
@@ -254,8 +210,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   static const _gap = SizedBox(height: AppSpace.s3);
 
-  /// Vibration mode (design: a yellow card). Step 6.3 adds its own screen
-  /// (Morse speed, practice); for now the choice is made here.
+  /// Vibration mode (design: a yellow card): how to receive information,
+  /// the Morse speed, and the practice screen (step 6.3c).
   Widget _vibrationModeCard() {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, AppSpace.s4, 18, AppSpace.s4),
@@ -267,10 +223,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Vibration mode',
-            style: AppText.mRow.copyWith(color: AppColors.navy),
-          ),
+          Text('Vibration mode', style: AppText.mRow.copyWith(color: AppColors.navy)),
           const SizedBox(height: 2),
           Text(
             'For users who cannot hear. Spells words letter by letter.',
@@ -282,12 +235,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
             options: ReceiveBy.values,
             labelOf: (v) => SettingsLabels.receiveBy[v]!,
             selected: AppSettings.receiveBy,
-            onChanged: (v) => _change(
-              () => AppSettings.receiveBy = v,
-              'Receive information by',
-              SettingsLabels.receiveBy[v]!,
+            onChanged: (v) =>
+                _change(() => AppSettings.receiveBy = v, 'Receive information by', SettingsLabels.receiveBy[v]!),
+          ),
+          const SizedBox(height: AppSpace.s2),
+          OptionChoice<MorseSpeed>(
+            title: 'Morse speed',
+            options: MorseSpeed.values,
+            labelOf: (v) => SettingsLabels.morseSpeed[v]!,
+            selected: AppSettings.morseSpeed,
+            onChanged: (v) => _change(() => AppSettings.morseSpeed = v, 'Morse speed', SettingsLabels.morseSpeed[v]!),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpace.s2, AppSpace.s2, AppSpace.s2, 0),
+            child: Text(
+              'A message like "DOOR L 2" takes about ${_exampleSeconds(AppSettings.morseSpeed)} seconds.',
+              style: AppText.mCaption.copyWith(color: AppColors.muted),
             ),
           ),
+          const SizedBox(height: AppSpace.s3),
+          _rowButton('Practice Morse', _openMorse),
         ],
       ),
     );
@@ -305,12 +272,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Row(
             children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: AppText.mRow.copyWith(color: AppColors.navy),
-                ),
-              ),
+              Expanded(child: Text(label, style: AppText.mRow.copyWith(color: AppColors.navy))),
               const Icon(Icons.chevron_right_rounded, color: AppColors.navy),
             ],
           ),
@@ -321,10 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _accountBox(String name) {
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.gray100,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
+      decoration: BoxDecoration(color: AppColors.gray100, borderRadius: BorderRadius.circular(AppRadius.lg)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -352,10 +311,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 alignment: Alignment.centerLeft,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
               ),
-              child: Text(
-                'Sign out',
-                style: AppText.mRow.copyWith(color: AppColors.red),
-              ),
+              child: Text('Sign out', style: AppText.mRow.copyWith(color: AppColors.red)),
             ),
           ),
         ],

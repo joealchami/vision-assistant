@@ -66,6 +66,12 @@ class MorseTeller {
     return true;
   }
 
+  /// Clears the letters on the screen, only if nothing is being vibrated.
+  /// Used when the AI found nothing, so the card does not keep an old message.
+  void clearIfIdle() {
+    if (!isPlaying) now.value = const MorseNow('', -1);
+  }
+
   /// Stops at once and clears the letters on the screen.
   Future<void> stop() async {
     _token++;

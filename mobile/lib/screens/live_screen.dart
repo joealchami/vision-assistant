@@ -277,6 +277,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       }
     });
 
+    // Nothing found: nothing new is vibrated, so the Morse card must not keep
+    // showing the old message (it would not match "Nothing detected").
+    if (result.objects.isEmpty && result.alertLevel == null) MorseTeller.instance.clearIfIdle();
+
     // Rule 1: an alert interrupts everything. Only once per alert, not every 2 seconds.
     if (result.alertLevel != null) {
       if (newAlert || trigger == 'tap') {
