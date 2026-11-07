@@ -42,9 +42,45 @@ class Morse {
   static String describe(String code) =>
       code.split('').map((s) => s == '.' ? 'short' : 'long').join(' · ');
 
+  /// Short Morse words for the 18 things the AI knows (step 6.3b).
+  /// Every letter takes time to feel, so long names are shortened:
+  /// "TRAFFIC LIGHT" (13 letters) becomes "LIGHT", "MOTORCYCLE" becomes "MOTO".
+  /// The user learns this list once (it is also on the practice screen, step 6.3c).
+  static const Map<String, String> shortNames = {
+    'person': 'PERS',
+    'chair': 'CHAIR',
+    'table': 'TABLE',
+    'door': 'DOOR',
+    'stairs': 'STAIR',
+    'car': 'CAR',
+    'bus': 'BUS',
+    'truck': 'TRUCK',
+    'motorcycle': 'MOTO',
+    'bicycle': 'BIKE',
+    'pole': 'POLE',
+    'tree': 'TREE',
+    'bench': 'BENCH',
+    'bin': 'BIN',
+    'traffic light': 'LIGHT',
+    'couch': 'SOFA',
+    'sign': 'SIGN',
+    'cone': 'CONE',
+  };
+
+  /// The short Morse word for an object name: "traffic light" -> "LIGHT".
+  /// A name that is not in the list (a new class later) keeps only its
+  /// first 5 letters, without spaces: "fire hydrant" -> "FIREH".
+  static String shortName(String name) {
+    final known = shortNames[name.trim().toLowerCase()];
+    if (known != null) return known;
+    final letters = name.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    return letters.length <= 5 ? letters : letters.substring(0, 5);
+  }
+
   /// Short message for vibration mode, built from the closest object:
-  /// ("Door", "right", 3.0) -> "DOOR R 3".
-  /// The server will send this ready-made as `short_text`; this is the fallback.
+  /// ("door", "right", 3.0) -> "DOOR R 3", ("traffic light", "center", 4.6) -> "LIGHT C 5".
+  /// Side: L = left, C = center (ahead), R = right. Distance in meters, 0 to 9.
+  /// The server may send this ready-made as `short_text` later; this is the fallback.
   static String shortText(String name, String position, double distanceM) {
     final side = switch (position) {
       'left' => 'L',
@@ -52,7 +88,28 @@ class Morse {
       _ => 'C',
     };
     final distance = distanceM.round().clamp(0, 9);
-    return '${name.toUpperCase()} $side $distance';
+    return '${shortName(name)} $side $distance';
+  }
+
+  /// How long [text] takes to vibrate at [speed], in milliseconds
+  /// (dot = 1 unit, dash = 3, gap inside a letter = 1, between letters = 3, between words = 7).
+  /// Used by the Morse screen in step 6.3c to show how long a message lasts.
+  static int durationMs(String text, MorseSpeed speed) {
+    var units = 0;
+    final upper = text.toUpperCase();
+    for (var i = 0; i < upper.length; i++) {
+      if (upper[i] == ' ') {
+        units += 4; // 3 already counted after the last letter + 4 = 7
+        continue;
+      }
+      final code = codeOf(upper[i]);
+      if (code == null) continue;
+      for (var s = 0; s < code.length; s++) {
+        units += (code[s] == '.' ? 1 : 3) + (s == 0 ? 0 : 1);
+      }
+      units += 3; // gap after the letter
+    }
+    return units * speed.unitMs;
   }
 }
 
