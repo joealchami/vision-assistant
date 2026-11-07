@@ -30,3 +30,5 @@ mobile/firebase.json
 .firebaserc
 
 firebase_options.dart
+
+web/firebase.json
