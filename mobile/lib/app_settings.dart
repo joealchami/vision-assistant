@@ -1,4 +1,5 @@
 import 'config.dart';
+import 'voice/morse.dart';
 import 'voice/speaker.dart';
 import 'voice/voice_prompts.dart';
 
@@ -44,6 +45,10 @@ class AppSettings {
   /// True after Tips and Options were done once (first-time screens).
   static bool setupDone = false;
 
+  /// Vibration mode: how fast the Morse letters are (slow = easiest to feel).
+  /// Chosen in Settings in step 6.3c; slow until then.
+  static MorseSpeed morseSpeed = MorseSpeed.slow;
+
   /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
   static bool get vibrationMode => receiveBy != ReceiveBy.voice;
 
@@ -64,6 +69,7 @@ class AppSettings {
         'askBeforeStartingCamera': askBeforeStartingCamera,
         'letFamilyWatch': letFamilyWatch,
         'setupDone': setupDone,
+        'morseSpeed': morseSpeed.name,
       };
 
   /// Reads the settings saved in Firestore. Anything missing keeps its default.
@@ -81,6 +87,7 @@ class AppSettings {
     askBeforeStartingCamera = map['askBeforeStartingCamera'] as bool? ?? askBeforeStartingCamera;
     letFamilyWatch = map['letFamilyWatch'] as bool? ?? letFamilyWatch;
     setupDone = map['setupDone'] as bool? ?? setupDone;
+    morseSpeed = _byName(MorseSpeed.values, map['morseSpeed'], morseSpeed);
   }
 
   /// Back to the defaults (used after Sign out, so the next user starts clean).
@@ -96,6 +103,7 @@ class AppSettings {
     askBeforeStartingCamera = false;
     letFamilyWatch = true;
     setupDone = false;
+    morseSpeed = MorseSpeed.slow;
   }
 
   static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {

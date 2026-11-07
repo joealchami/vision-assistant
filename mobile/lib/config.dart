@@ -10,7 +10,7 @@ class AppConfig {
 
   // Timing from docs/api-contract.md
   static const describeEvery = Duration(seconds: 2);
-  static const describeTimeout = Duration(seconds: 15);
+  static const describeTimeout = Duration(seconds: 30);
   static const askTimeout = Duration(seconds: 8);
   static const sayWaitingAfter = Duration(seconds: 2);
 

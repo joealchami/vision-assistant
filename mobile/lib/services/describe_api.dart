@@ -73,18 +73,24 @@ class DescribeApi {
       ..fields['language'] = language
       ..fields['session_id'] = sessionId
       ..fields['trigger'] = trigger
-      ..files.add(http.MultipartFile.fromBytes('image', photo, filename: 'photo.jpg'));
+      ..files.add(http.MultipartFile.fromBytes('image', photo, filename: 'photo.jpg'))
+      // A new connection for every photo: the server closes idle connections after
+      // 5 seconds, and reusing a closed one fails at once ("not reachable").
+      ..persistentConnection = false;
 
     final http.Response response;
     try {
-      // The whole trip (send + receive) must finish within 5 seconds.
+      // The whole trip (send + receive) must finish within AppConfig.describeTimeout.
       response = await () async {
         final streamed = await _client.send(request);
         return http.Response.fromStream(streamed);
       }()
           .timeout(AppConfig.describeTimeout);
     } on TimeoutException {
-      throw const ServerProblem(ServerProblemKind.notReachable, 'No answer in 5 seconds');
+      throw ServerProblem(
+        ServerProblemKind.notReachable,
+        'No answer in ${AppConfig.describeTimeout.inSeconds} seconds',
+      );
     } catch (e) {
       // SocketException, ClientException...: the server cannot be reached.
       throw ServerProblem(ServerProblemKind.notReachable, e.toString());

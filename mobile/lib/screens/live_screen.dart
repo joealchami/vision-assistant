@@ -15,10 +15,13 @@ import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
 import '../voice/haptics.dart';
+import '../voice/morse.dart';
+import '../voice/morse_teller.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/alert_banner.dart';
 import '../widgets/answer_sheet.dart';
+import '../widgets/morse_display.dart';
 import '../widgets/object_overlay.dart';
 import 'settings_screen.dart';
 
@@ -31,6 +34,9 @@ import 'settings_screen.dart';
 ///   2. new scene/tap -> speak and show the text
 ///   3. objects      -> drawn on the camera image
 ///   Never a new photo while waiting for the last answer.
+///
+/// Vibration mode (step 6.3): every message goes through [_tell], which speaks it,
+/// vibrates it in Morse, or both (Settings -> Receive information by).
 class LiveScreen extends StatefulWidget {
   const LiveScreen({super.key});
 
@@ -77,6 +83,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     SessionStore.end(); // the camera closes: the session ends in Firebase
     _camera?.dispose();
     Speaker.instance.stop();
+    MorseTeller.instance.stop();
     super.dispose();
   }
 
@@ -130,7 +137,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       });
 
       await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
-      unawaited(Speaker.instance.say(liveStart, priority: SpeechPriority.answer));
+      unawaited(_tell(liveStart, morse: 'OK'));
 
       // A new session starts every time the camera opens (and after the background).
       _sessionId = _newSessionId();
@@ -184,7 +191,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     Timer? oneMoment;
     if (trigger == 'tap') {
       oneMoment = Timer(AppConfig.sayWaitingAfter, () {
-        Speaker.instance.say(_prompt(PromptId.waiting), priority: SpeechPriority.answer);
+        _tell(_prompt(PromptId.waiting)); // spoken only: a tap already gave a short buzz
       });
     }
 
@@ -245,7 +252,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // The server answered again after a problem: say so once.
     if (_serverDown) {
       _serverDown = false;
-      unawaited(Speaker.instance.say(_prompt(PromptId.online), priority: SpeechPriority.answer));
+      unawaited(_tell(_prompt(PromptId.online), morse: 'OK'));
     }
 
     final hadAlert = _alertLevel != null;
@@ -263,10 +270,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _alertText = result.alertText;
       if (result.alertText != null) {
         _text = result.alertText!;
-        _status = 'Alert · vibrating · spoken aloud';
+        _status = 'Alert · $_givenBy';
       } else if (speakScene) {
         _text = result.text;
-        _status = 'Just now · spoken aloud';
+        _status = 'Just now · $_givenBy';
       }
     });
 
@@ -274,8 +281,16 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (result.alertLevel != null) {
       if (newAlert || trigger == 'tap') {
         SessionStore.countAlert(result.alertText!);
-        result.alertLevel == AlertLevel.stop ? Haptics.stop() : Haptics.careful();
-        unawaited(Speaker.instance.say(result.alertText!, priority: SpeechPriority.alert));
+        final isStop = result.alertLevel == AlertLevel.stop;
+        // In vibration mode the Morse message starts with the same long buzz,
+        // so the normal alert buzz is not played twice.
+        if (!AppSettings.vibrationMode) isStop ? Haptics.stop() : Haptics.careful();
+        unawaited(_tell(
+          result.alertText!,
+          morse: _morseFor(result.objects, dangerFirst: true) ?? (isStop ? 'STOP' : 'CAREFUL'),
+          priority: SpeechPriority.alert,
+          alert: isStop ? MorseAlert.stop : MorseAlert.careful,
+        ));
       }
       return;
     }
@@ -283,44 +298,89 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // The danger is gone: "Path clear." followed by the new scene.
     if (hadAlert) {
       final message = '${_prompt(PromptId.alertClear)} ${result.text}';
-      unawaited(Speaker.instance.say(message, priority: SpeechPriority.answer));
+      unawaited(_tell(message, morse: 'CLEAR'));
       return;
     }
 
     // Rule 2: answer a tap (interrupts a description) ...
     if (trigger == 'tap') {
-      unawaited(Speaker.instance.say(result.text, priority: SpeechPriority.answer));
+      unawaited(_tell(result.text, morse: _morseFor(result.objects) ?? 'NONE'));
       return;
     }
     // ... or speak a new scene. A description never interrupts: if the app is
     // busy speaking, it is skipped now and said with the next photo.
     if (speakScene) {
-      Speaker.instance
-          .say(result.text, priority: SpeechPriority.description)
-          .then((spoken) => _sceneNotSpokenYet = !spoken);
+      _tell(result.text, morse: _morseFor(result.objects), priority: SpeechPriority.description)
+          .then((given) => _sceneNotSpokenYet = !given);
     }
   }
 
   void _showProblem(ServerProblem problem) {
     switch (problem.kind) {
       case ServerProblemKind.badPhoto:
-        unawaited(Speaker.instance.say(_prompt(PromptId.blurry), priority: SpeechPriority.answer));
+        unawaited(_tell(_prompt(PromptId.blurry), morse: 'BLUR'));
       case ServerProblemKind.busy:
-        unawaited(Speaker.instance.say(_prompt(PromptId.waiting), priority: SpeechPriority.answer));
+        unawaited(_tell(_prompt(PromptId.waiting)));
       case ServerProblemKind.notReachable:
         // Speak it once, not every 2 seconds. The loop keeps trying by itself.
         if (!_serverDown) {
           _serverDown = true;
-          Haptics.error();
+          if (!AppSettings.vibrationMode) Haptics.error(); // in vibration mode: "ERR" in Morse
           final message = _prompt(PromptId.serverError);
           setState(() {
             _text = message;
             _status = 'Not connected · trying again';
             _objects = const [];
           });
-          unawaited(Speaker.instance.say(message, priority: SpeechPriority.answer));
+          unawaited(_tell(message, morse: 'ERR'));
         }
     }
+  }
+
+  // =====================================================================
+  // Giving a message: voice, Morse vibration, or both (step 6.3)
+  // =====================================================================
+
+  /// Gives one message the way the user chose in Settings ("Receive information by"):
+  ///   Voice     -> [spoken] is spoken
+  ///   Vibration -> [morse] is vibrated in Morse (nothing if [morse] is null)
+  ///   Both      -> both at the same time
+  /// The same priority rules apply to both (alert > answer > description).
+  /// Returns true if the message was given, false if it was skipped.
+  Future<bool> _tell(
+    String spoken, {
+    String? morse,
+    SpeechPriority priority = SpeechPriority.answer,
+    MorseAlert? alert,
+  }) async {
+    final jobs = <Future<bool>>[
+      if (AppSettings.speaks) Speaker.instance.say(spoken, priority: priority),
+      if (AppSettings.vibrationMode && morse != null)
+        MorseTeller.instance.tell(morse, priority: priority, alert: alert),
+    ];
+    if (jobs.isEmpty) return false;
+    final results = await Future.wait(jobs);
+    return results.contains(true);
+  }
+
+  /// For the status line: "spoken aloud", "vibrated" or "spoken + vibrated".
+  String get _givenBy {
+    if (!AppSettings.speaks) return 'vibrated';
+    if (AppSettings.vibrationMode) return 'spoken + vibrated';
+    return 'spoken aloud';
+  }
+
+  /// The short Morse message for a result: the closest object, or the closest
+  /// danger for an alert. ("door", "left", 1.6 m) -> "DOOR L 2". Null if nothing found.
+  static String? _morseFor(List<DetectedObject> objects, {bool dangerFirst = false}) {
+    if (objects.isEmpty) return null;
+    var pool = objects;
+    if (dangerFirst) {
+      final dangers = objects.where((o) => o.hazard).toList();
+      if (dangers.isNotEmpty) pool = dangers;
+    }
+    final closest = pool.reduce((a, b) => a.distanceM <= b.distanceM ? a : b);
+    return Morse.shortText(closest.name, closest.position, closest.distanceM);
   }
 
   // =====================================================================
@@ -382,6 +442,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                       const SizedBox(height: AppSpace.s3),
                       AlertBanner(level: _alertLevel!, message: _withoutFirstWord(_alertText!)),
                     ],
+                    if (AppSettings.vibrationMode) _morseCard(),
                   ],
                 ),
               ),
@@ -429,10 +490,32 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// Pauses the photos and the voice while Settings is open, then applies the new settings.
+  /// Vibration mode: the message being vibrated, letter by letter (design: Morse display).
+  /// For low-vision users and for a helper who follows along.
+  Widget _morseCard() {
+    return ValueListenableBuilder<MorseNow>(
+      valueListenable: MorseTeller.instance.now,
+      builder: (context, now, _) {
+        if (now.text.isEmpty) return const SizedBox.shrink();
+        return Container(
+          margin: const EdgeInsets.only(top: AppSpace.s3),
+          padding: const EdgeInsets.all(AppSpace.s3),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          child: MorseDisplay(text: now.text, currentIndex: now.index),
+        );
+      },
+    );
+  }
+
+  /// Pauses the photos, the voice and the vibrations while Settings is open,
+  /// then applies the new settings.
   Future<void> _openSettings() async {
     _stopLoop();
     await Speaker.instance.stop();
+    await MorseTeller.instance.stop();
     if (!mounted) return;
     final signOut = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const SettingsScreen()),
