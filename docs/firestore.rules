@@ -15,4 +15,4 @@ service cloud.firestore {
 
     // Everything else stays locked.
   }
-}git add docs/firestore.rules
+}
