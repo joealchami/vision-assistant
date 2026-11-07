@@ -8,6 +8,9 @@ enum ReceiveBy { voice, vibration, both }
 /// How the user asks a question (design: "To ask a question").
 enum AskMode { doubleTap, holdButton, volumeButton }
 
+/// How much the app says (design: "How much to say").
+enum Detail { short, detailed }
+
 /// The user's choices.
 ///
 /// Chosen once in "Choose your options" (first time), changed later in Settings.
@@ -21,6 +24,13 @@ class AppSettings {
   static SpeechSpeed speechSpeed = SpeechSpeed.normal;
   static ReceiveBy receiveBy = ReceiveBy.voice;
   static AskMode askMode = AskMode.doubleTap;
+  static Detail detail = Detail.short;
+
+  /// "Obstacle alerts": Stop / Careful alerts (red banner, long buzz). On by default.
+  static bool obstacleAlerts = true;
+
+  /// "Vibration": short buzzes for taps, errors and alerts. On by default.
+  static bool vibrate = true;
 
   /// Seconds between automatic descriptions. 0 = off (the user taps to describe).
   static int describeEverySec = AppConfig.describeEvery.inSeconds;
@@ -47,6 +57,9 @@ class AppSettings {
         'receiveBy': receiveBy.name,
         'vibration': vibrationMode,
         'askMode': askMode.name,
+        'detail': detail.name,
+        'alerts': obstacleAlerts,
+        'haptics': vibrate,
         'intervalSec': describeEverySec,
         'askBeforeStartingCamera': askBeforeStartingCamera,
         'letFamilyWatch': letFamilyWatch,
@@ -60,6 +73,9 @@ class AppSettings {
     speechSpeed = _byName(SpeechSpeed.values, map['speed'], speechSpeed);
     receiveBy = _byName(ReceiveBy.values, map['receiveBy'], receiveBy);
     askMode = _byName(AskMode.values, map['askMode'], askMode);
+    detail = _byName(Detail.values, map['detail'], detail);
+    obstacleAlerts = map['alerts'] as bool? ?? obstacleAlerts;
+    vibrate = map['haptics'] as bool? ?? vibrate;
     final interval = map['intervalSec'];
     if (interval is int && interval >= 0) describeEverySec = interval;
     askBeforeStartingCamera = map['askBeforeStartingCamera'] as bool? ?? askBeforeStartingCamera;
@@ -73,6 +89,9 @@ class AppSettings {
     speechSpeed = SpeechSpeed.normal;
     receiveBy = ReceiveBy.voice;
     askMode = AskMode.doubleTap;
+    detail = Detail.short;
+    obstacleAlerts = true;
+    vibrate = true;
     describeEverySec = AppConfig.describeEvery.inSeconds;
     askBeforeStartingCamera = false;
     letFamilyWatch = true;

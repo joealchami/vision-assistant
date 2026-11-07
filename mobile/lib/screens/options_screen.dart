@@ -7,6 +7,8 @@ import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
+import '../settings_labels.dart';
+import '../widgets/ask_mode_choice.dart';
 import '../widgets/big_button.dart';
 import '../widgets/option_choice.dart';
 
@@ -22,31 +24,8 @@ class OptionsScreen extends StatefulWidget {
 }
 
 class _OptionsScreenState extends State<OptionsScreen> {
-  static const _languageNames = {
-    AppLanguage.en: 'English',
-    AppLanguage.ar: 'العربية',
-    AppLanguage.fr: 'Français',
-  };
-  static const _receiveNames = {
-    ReceiveBy.voice: 'Voice',
-    ReceiveBy.vibration: 'Vibration',
-    ReceiveBy.both: 'Both',
-  };
-  static const _askNames = {
-    AskMode.doubleTap: 'Double-tap the screen',
-    AskMode.holdButton: 'Hold the big button',
-    AskMode.volumeButton: 'Press a volume button',
-  };
-  static const _speedNames = {
-    SpeechSpeed.slow: 'Slow',
-    SpeechSpeed.normal: 'Normal',
-    SpeechSpeed.fast: 'Fast',
-  };
-
   /// Automatic description: off, or every 2 / 3 / 5 seconds.
-  /// (The design shows 1 s, but the AI runs on a laptop CPU: 2 s is the
-  /// fastest that stays reliable, as agreed in the API contract.)
-  static const _intervals = [0, 2, 3, 5];
+  static const _intervals = [0, ...SettingsLabels.intervals];
 
   @override
   void initState() {
@@ -93,17 +72,17 @@ class _OptionsScreenState extends State<OptionsScreen> {
                     OptionChoice<AppLanguage>(
                       title: 'Language',
                       options: AppLanguage.values,
-                      labelOf: (v) => _languageNames[v]!,
+                      labelOf: (v) => SettingsLabels.language[v]!,
                       selected: AppSettings.language,
-                      onChanged: (v) => _choose(() => AppSettings.language = v, _languageNames[v]!),
+                      onChanged: (v) => _choose(() => AppSettings.language = v, SettingsLabels.language[v]!),
                     ),
                     const SizedBox(height: AppSpace.s3),
                     OptionChoice<ReceiveBy>(
                       title: 'Receive information by',
                       options: ReceiveBy.values,
-                      labelOf: (v) => _receiveNames[v]!,
+                      labelOf: (v) => SettingsLabels.receiveBy[v]!,
                       selected: AppSettings.receiveBy,
-                      onChanged: (v) => _choose(() => AppSettings.receiveBy = v, _receiveNames[v]!),
+                      onChanged: (v) => _choose(() => AppSettings.receiveBy = v, SettingsLabels.receiveBy[v]!),
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(AppSpace.s2, AppSpace.s2, AppSpace.s2, 0),
@@ -113,7 +92,10 @@ class _OptionsScreenState extends State<OptionsScreen> {
                       ),
                     ),
                     const SizedBox(height: AppSpace.s3),
-                    _askChoice(),
+                    AskModeChoice(
+                      selected: AppSettings.askMode,
+                      onChanged: (v) => _choose(() => AppSettings.askMode = v, SettingsLabels.askMode[v]!),
+                    ),
                     const SizedBox(height: AppSpace.s3),
                     OptionChoice<int>(
                       title: 'Describe automatically',
@@ -129,9 +111,9 @@ class _OptionsScreenState extends State<OptionsScreen> {
                     OptionChoice<SpeechSpeed>(
                       title: 'Speaking speed',
                       options: SpeechSpeed.values,
-                      labelOf: (v) => _speedNames[v]!,
+                      labelOf: (v) => SettingsLabels.speed[v]!,
                       selected: AppSettings.speechSpeed,
-                      onChanged: (v) => _choose(() => AppSettings.speechSpeed = v, _speedNames[v]!),
+                      onChanged: (v) => _choose(() => AppSettings.speechSpeed = v, SettingsLabels.speed[v]!),
                     ),
                   ],
                 ),
@@ -145,65 +127,6 @@ class _OptionsScreenState extends State<OptionsScreen> {
                   widget.onDone();
                 },
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// "To ask a question": three long labels, so one per line (like the design).
-  Widget _askChoice() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, AppSpace.s4, 18, AppSpace.s4),
-      decoration: BoxDecoration(color: AppColors.gray100, borderRadius: BorderRadius.circular(AppRadius.lg)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text('To ask a question', style: AppText.mRow.copyWith(color: AppColors.navy)),
-          ),
-          const SizedBox(height: AppSpace.s3),
-          for (final mode in AskMode.values) ...[
-            _askButton(mode),
-            if (mode != AskMode.values.last) const SizedBox(height: AppSpace.s2),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _askButton(AskMode mode) {
-    final selected = AppSettings.askMode == mode;
-    final label = _askNames[mode]!;
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: 'To ask a question, $label',
-      excludeSemantics: true,
-      child: SizedBox(
-        height: 56,
-        child: TextButton(
-          onPressed: () => _choose(() => AppSettings.askMode = mode, label),
-          style: TextButton.styleFrom(
-            backgroundColor: selected ? AppColors.sun : AppColors.white,
-            foregroundColor: AppColors.navy,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.s4),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: selected ? AppColors.sun : AppColors.border),
-            ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: AppText.mBody.copyWith(fontWeight: selected ? FontWeight.w700 : FontWeight.w400),
-                ),
-              ),
-              if (selected) const Icon(AppIcons.check, color: AppColors.navy),
             ],
           ),
         ),

@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
 import '../config.dart';
+import '../services/auth_service.dart';
 import '../services/describe_api.dart';
 import '../services/photo_tools.dart';
 import '../services/session_store.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
 import '../voice/haptics.dart';
@@ -18,6 +20,7 @@ import '../voice/voice_prompts.dart';
 import '../widgets/alert_banner.dart';
 import '../widgets/answer_sheet.dart';
 import '../widgets/object_overlay.dart';
+import 'settings_screen.dart';
 
 /// Design screen 5: the live camera (main page).
 ///
@@ -228,6 +231,17 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   // =====================================================================
 
   void _showResult(DescribeResult result, {required String trigger}) {
+    // "Obstacle alerts" off in Settings: an alert becomes a normal description.
+    if (!AppSettings.obstacleAlerts && result.alertLevel != null) {
+      result = DescribeResult(
+        text: result.text,
+        sceneChanged: result.sceneChanged,
+        alertLevel: null,
+        alertText: null,
+        objects: result.objects,
+      );
+    }
+
     // The server answered again after a problem: say so once.
     if (_serverDown) {
       _serverDown = false;
@@ -357,7 +371,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _livePill(cameraOn),
+                    Row(
+                      children: [
+                        _livePill(cameraOn),
+                        const Spacer(),
+                        _settingsButton(),
+                      ],
+                    ),
                     if (_alertLevel != null && _alertText != null) ...[
                       const SizedBox(height: AppSpace.s3),
                       AlertBanner(level: _alertLevel!, message: _withoutFirstWord(_alertText!)),
@@ -386,6 +406,45 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  /// Design screen 5: the Settings button (top right).
+  Widget _settingsButton() {
+    return Semantics(
+      button: true,
+      label: 'Settings',
+      child: SizedBox(
+        width: 56,
+        height: 56,
+        child: Material(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: _openSettings,
+            child: const Icon(AppIcons.settings, color: AppColors.navy, size: 28),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Pauses the photos and the voice while Settings is open, then applies the new settings.
+  Future<void> _openSettings() async {
+    _stopLoop();
+    await Speaker.instance.stop();
+    if (!mounted) return;
+    final signOut = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+    );
+    if (!mounted) return;
+    if (signOut == true) {
+      SessionStore.end();
+      await AuthService.signOut(); // the start router shows the Sign in screen
+      return;
+    }
+    setState(() => _status = _autoStatus); // e.g. "Auto · every 3 seconds"
+    _startLoop();
   }
 
   Widget _livePill(bool cameraOn) {

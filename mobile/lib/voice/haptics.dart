@@ -1,5 +1,7 @@
 import 'package:vibration/vibration.dart';
 
+import '../app_settings.dart';
+
 /// Vibration patterns from the design system.
 /// Each pattern means one thing everywhere, so users learn it by feel.
 /// Patterns are [wait, vibrate, wait, vibrate, ...] in milliseconds.
@@ -11,6 +13,7 @@ class Haptics {
   Haptics._();
 
   static Future<void> _play(List<int> pattern, [List<int> intensities = const []]) async {
+    if (!AppSettings.vibrate) return; // "Vibration" is off in Settings
     if (await Vibration.hasVibrator() != true) return;
     await Vibration.vibrate(pattern: pattern, intensities: intensities);
   }
