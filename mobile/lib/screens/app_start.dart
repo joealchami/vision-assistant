@@ -59,7 +59,11 @@ class _SignedInFlowState extends State<_SignedInFlow> {
     await SettingsStore.load(); // this user's language, speed, ... from Firestore
     await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
     if (!mounted) return;
-    setState(() => _stage = AppSettings.setupDone ? _Stage.camera : _Stage.tips);
+    // Settings could not be read at all (no internet, no copy on the phone):
+    // go to the camera with the defaults instead of showing the first-time
+    // screens again to someone who already did them.
+    final firstTime = SettingsStore.loaded && !AppSettings.setupDone;
+    setState(() => _stage = firstTime ? _Stage.tips : _Stage.camera);
   }
 
   void _optionsDone() {
