@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../services/dashboard_data.dart';
-import '../services/web_auth.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_text.dart';
@@ -13,6 +12,7 @@ class OverviewPage extends StatefulWidget {
   const OverviewPage({
     super.key,
     required this.uid,
+    required this.name,
     required this.sessions,
     required this.loading,
     required this.error,
@@ -20,6 +20,7 @@ class OverviewPage extends StatefulWidget {
   });
 
   final String uid;
+  final String name; // from the profile (Settings), else Google, else email
   final List<SessionInfo> sessions; // newest first
   final bool loading;
   final Object? error;
@@ -32,10 +33,7 @@ class OverviewPage extends StatefulWidget {
 class _OverviewPageState extends State<OverviewPage> {
   DateRange _range = DateRange.week;
 
-  String get _name {
-    final user = WebAuth.currentUser;
-    return user?.displayName ?? user?.email ?? 'The user';
-  }
+  String get _name => widget.name;
 
   @override
   Widget build(BuildContext context) {

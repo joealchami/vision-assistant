@@ -32,6 +32,16 @@ class _DashboardShellState extends State<DashboardShell> {
 
   /// Opened once: Firestore then sends every change by itself.
   late final Stream<List<SessionInfo>> _sessions = DashboardData.sessionsOf(_uid);
+  late final Stream<Map<String, dynamic>?> _profile = DashboardData.profileOf(_uid);
+
+  /// The name to show: the one saved in Settings (profile "name"),
+  /// else the Google name, else the email.
+  static String _nameFrom(Map<String, dynamic>? profile) {
+    final saved = (profile?['name'] as String?)?.trim();
+    if (saved != null && saved.isNotEmpty) return saved;
+    final user = WebAuth.currentUser;
+    return user?.displayName ?? user?.email ?? 'The user';
+  }
 
   /// "Live now" depends on the clock (no sign of life for 60 s = not live),
   /// so the page is redrawn every 15 s even if Firestore sends nothing.
@@ -55,15 +65,19 @@ class _DashboardShellState extends State<DashboardShell> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<SessionInfo>>(
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: _profile,
+      builder: (context, profileSnap) => StreamBuilder<List<SessionInfo>>(
       stream: _sessions,
       builder: (context, sessionsSnap) {
+        final name = _nameFrom(profileSnap.data);
         final sessions = sessionsSnap.data ?? const <SessionInfo>[];
         final liveNow = sessions.any((s) => s.isLiveNow);
 
         final page = switch (_page) {
           DashboardPage.overview => OverviewPage(
               uid: _uid,
+              name: name,
               sessions: sessions,
               loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
               error: sessionsSnap.error,
@@ -78,7 +92,7 @@ class _DashboardShellState extends State<DashboardShell> {
 
         return LayoutBuilder(builder: (context, box) {
           final wide = box.maxWidth >= 900;
-          final menu = _Menu(selected: _page, liveNow: liveNow, onSelect: (p) {
+          final menu = _Menu(name: name, selected: _page, liveNow: liveNow, onSelect: (p) {
             _go(p);
             if (!wide) Navigator.of(context).maybePop(); // close the drawer
           });
@@ -101,20 +115,21 @@ class _DashboardShellState extends State<DashboardShell> {
           );
         });
       },
+      ),
     );
   }
 }
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.selected, required this.liveNow, required this.onSelect});
+  const _Menu({required this.name, required this.selected, required this.liveNow, required this.onSelect});
 
+  final String name; // shown in "Viewing account"
   final DashboardPage selected;
   final bool liveNow;
   final ValueChanged<DashboardPage> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final user = WebAuth.currentUser;
     return Container(
       color: AppColors.navy,
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
@@ -157,7 +172,7 @@ class _Menu extends StatelessWidget {
                 children: [
                   Text('Viewing account', style: AppText.wSmall.copyWith(color: AppColors.border, fontSize: 13)),
                   Text(
-                    user?.displayName ?? user?.email ?? '',
+                    name,
                     style: AppText.wBody.copyWith(color: AppColors.white, fontWeight: FontWeight.w700),
                     overflow: TextOverflow.ellipsis,
                   ),
