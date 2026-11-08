@@ -3,7 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import 'firebase_options.dart';
-import 'screens/home_placeholder.dart';
+import 'screens/dashboard_shell.dart';
 import 'screens/login_page.dart';
 import 'services/web_auth.dart';
 import 'theme/app_colors.dart';
@@ -34,7 +34,10 @@ class DashboardApp extends StatelessWidget {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Scaffold(body: Center(child: CircularProgressIndicator(color: AppColors.teal)));
           }
-          return snapshot.data == null ? const LoginPage() : const HomePlaceholder();
+          final user = snapshot.data;
+          if (user == null) return const LoginPage();
+          // A new key per account: signing in with another account starts fresh.
+          return DashboardShell(key: ValueKey(user.uid));
         },
       ),
     );
