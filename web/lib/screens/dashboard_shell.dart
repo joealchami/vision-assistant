@@ -69,8 +69,11 @@ class _DashboardShellState extends State<DashboardShell> {
               error: sessionsSnap.error,
               onOpenSessions: () => _go(DashboardPage.sessions),
             ),
-          DashboardPage.sessions => const SessionsPage(),
-          DashboardPage.settings => const SettingsPage(),
+          DashboardPage.sessions => SessionsPage(
+              sessions: sessions,
+              loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
+            ),
+          DashboardPage.settings => SettingsPage(uid: _uid),
         };
 
         return LayoutBuilder(builder: (context, box) {
