@@ -100,7 +100,7 @@ def position_of(left, right):
 
 def detect(image):
     """Run YOLO on one photo (file path, PIL image or numpy array). Returns our objects only."""
-    result = model(image, imgsz=640, conf=CONF, verbose=False)[0]
+    result = model(image, imgsz=416, conf=CONF, verbose=False)[0]
     objects = []
     for box in result.boxes:
         raw = result.names[int(box.cls)]

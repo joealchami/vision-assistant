@@ -1,7 +1,8 @@
 """
-Vision Assistant - AI server (step 4.4)
+Vision Assistant - AI server (step 4.7)
 
 /describe uses the real AI: YOLO (what + where) and Depth Anything (how far).
+Speed: depth runs on a small image, and is reused while the scene does not move.
 /ask is still fake: Whisper + answers come in step 4.6.
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
@@ -21,6 +22,7 @@ import detector
 app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
+STILL = 0.04   # boxes moved less than 4% of the photo = the scene did not move
 
 # Fake answer for /ask (Whisper + the caption model go here in step 4.6).
 FAKE_ANSWER = {
@@ -36,8 +38,9 @@ FAKE_ANSWER = {
     },
 }
 
-# Remembers what was seen last in each session, to fill "scene_changed".
+# Per session: what was seen last (for scene_changed) and the last depth map (to reuse it).
 last_scene_of_session: dict[str, list] = {}
+last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
 
 
 # ---------------------------------------------------------------
@@ -97,6 +100,19 @@ def scene_signature(objects: list) -> list:
     return sorted((o["name"], o["position"]) for o in objects)
 
 
+def scene_is_still(before: list, now: list) -> bool:
+    """Same objects, and no box moved or grew more than STILL: the user is not walking closer."""
+    if not before or len(before) != len(now):
+        return False
+    key = lambda o: (o["name"], o["position"], o["box"][0])
+    for a, b in zip(sorted(before, key=key), sorted(now, key=key)):
+        if a["name"] != b["name"]:
+            return False
+        if any(abs(x - y) > STILL for x, y in zip(a["box"], b["box"])):
+            return False
+    return True
+
+
 # ---------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------
@@ -116,15 +132,23 @@ async def describe(
     check_language(language)
     photo = open_photo(await image.read())
 
-    # Real AI: YOLO (what + where), then depth (how far).
-    # Separate thread = the server stays responsive while the models work.
+    # 1) YOLO: what + where
     yolo_start = time.perf_counter()
     objects = await run_in_threadpool(detector.detect, photo)
     yolo_ms = elapsed_ms(yolo_start)
 
+    # 2) Depth: how far. Reused if nothing moved since the last photo (safe: a box that
+    #    grows means the user walks closer, so depth runs again).
     depth_start = time.perf_counter()
-    dmap = await run_in_threadpool(depth.depth_map, photo)
+    cached = last_depth_of_session.get(session_id)
+    if cached and objects and scene_is_still(cached[0], objects):
+        dmap = cached[1]
+        depth_mode = "reused"
+    else:
+        dmap = await run_in_threadpool(depth.depth_map, photo)
+        depth_mode = "run"
     depth_ms = elapsed_ms(depth_start)
+    last_depth_of_session[session_id] = ([dict(o) for o in objects], dmap)
 
     depth.add_distances(objects, dmap)
     detector.update_hazards(objects)
@@ -134,12 +158,15 @@ async def describe(
     scene_changed = last_scene_of_session.get(session_id) != signature
     last_scene_of_session[session_id] = signature
 
+    total_ms = elapsed_ms(start)
+    print(f"/describe  yolo {yolo_ms} ms · depth {depth_ms} ms ({depth_mode}) · total {total_ms} ms")
+
     return {
         "text": detector.build_text(objects, language),
         "scene_changed": scene_changed,
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,
-        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": elapsed_ms(start)},
+        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": total_ms},
     }
 
 
