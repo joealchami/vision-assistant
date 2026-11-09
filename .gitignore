@@ -32,3 +32,6 @@ mobile/firebase.json
 firebase_options.dart
 
 web/firebase.json
+
+# OCR test output
+server/last_sign.txt

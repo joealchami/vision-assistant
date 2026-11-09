@@ -9,3 +9,5 @@ python-multipart        # receives the photo (and later the audio) sent by the a
 # The AI
 ultralytics             # YOLO: what is in the photo and where (detector.py)
 transformers            # Depth Anything: how far things are, in meters (depth.py)
+
+easyocr                 # reads the text on signs, Arabic + English (reader.py)
