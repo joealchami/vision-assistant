@@ -3,11 +3,13 @@ Vision Assistant - AI server (steps 4.3–4.7 + 4.6)
 
 /describe: YOLO (what + where), Depth Anything (how far) and EasyOCR (what a sign says).
 /ask: Whisper turns the spoken question into text, then the same AI answers it.
-Speed: depth runs on a small image and is reused while the scene does not move;
-a sign is read once when it appears, and again only when the user taps.
+Speed: depth runs on a small image and is reused while the scene does not move.
+Signs are read in the BACKGROUND: /describe answers at once ("Reading the sign…"),
+and the next photo says what the sign says. /ask reuses what was read.
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
 
+import asyncio
 import io
 import time
 
@@ -26,14 +28,19 @@ import reader
 app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
-STILL = 0.04   # boxes moved less than 4% of the photo = the scene did not move
+STILL = 0.04       # boxes moved less than 4% of the photo = the scene did not move
+SAME_SIGN = 0.10   # a sign box within 10% of the last one = the same sign
 
 SIGN_SAYS = asker.SIGN_SAYS
+READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…", "fr": "Je lis le panneau…"}
 
-# Per session: what was seen last, the last depth map, and the last sign text.
+# Per session: what was seen last, the last depth map, and the signs.
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
-last_sign_of_session: dict[str, str] = {}        # session_id -> text of the last sign read
+last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read)
+reading_now: set[str] = set()                    # sessions whose sign is being read right now
+not_said_yet: set[str] = set()                   # sessions with a sign read but not spoken yet
+background_tasks: set = set()                    # keeps the background readings alive
 
 
 # ---------------------------------------------------------------
@@ -108,6 +115,45 @@ def scene_is_still(before: list, now: list) -> bool:
     return True
 
 
+def known_sign(session_id: str, signs: list):
+    """The text already read for this sign, if one of these signs is where the last one was."""
+    last = last_sign_of_session.get(session_id)
+    if not last:
+        return None
+    box, text = last
+    for o in signs:
+        if all(abs(x - y) <= SAME_SIGN for x, y in zip(o["box"], box)):
+            return text
+    return None
+
+
+async def read_and_remember(session_id: str, photo, signs: list):
+    """Read the signs (OCR) and remember the result for this session. Returns the text."""
+    await run_in_threadpool(reader.read_signs, photo, signs)
+    texts = [o["text"] for o in signs if o.get("text")]
+    text = " · ".join(texts) if texts else None
+    if text:
+        last_sign_of_session[session_id] = (signs[0]["box"], text)
+    return text
+
+
+async def read_in_background(session_id: str, photo, signs: list):
+    """Read the sign while /describe has already answered; the next photo will say it."""
+    try:
+        text = await read_and_remember(session_id, photo, [dict(o) for o in signs])
+        if text:
+            not_said_yet.add(session_id)
+    finally:
+        reading_now.discard(session_id)
+
+
+def start_reading(session_id: str, photo, signs: list):
+    reading_now.add(session_id)
+    task = asyncio.create_task(read_in_background(session_id, photo, signs))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+
+
 # ---------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------
@@ -149,42 +195,46 @@ async def describe(
     detector.update_hazards(objects)
     front = depth.closest_in_front(dmap)
 
-    # 3) Signs: read once when a sign appears, and again every time the user taps.
+    # 3) Signs, in the background: never makes /describe wait.
     signs = [o for o in objects if o["name"] == "sign"]
     before = last_scene_of_session.get(session_id) or []
     sign_is_new = not any(name == "sign" for name, _ in before)
-    ocr_ms = 0
-    sign_text = None
-    if signs and (sign_is_new or trigger == "tap"):
-        ocr_start = time.perf_counter()
-        await run_in_threadpool(reader.read_signs, photo, signs)
-        ocr_ms = elapsed_ms(ocr_start)
-        texts = [o["text"] for o in signs if o.get("text")]
-        if texts:
-            sign_text = " · ".join(texts)
-            last_sign_of_session[session_id] = sign_text
-    elif signs and session_id in last_sign_of_session:
-        for o in signs:                          # keep the text in the objects, but don't say it again
-            o["text"] = last_sign_of_session[session_id]
+    extra = ""
+    sign_mode = "-"
+    if signs:
+        old = known_sign(session_id, signs)
+        if old:
+            for o in signs:
+                o["text"] = old
+        if old and (session_id in not_said_yet or trigger == "tap"):
+            extra = SIGN_SAYS[language].format(old)        # read in the background: say it now, once
+            not_said_yet.discard(session_id)
+            sign_mode = "said"
+        elif (sign_is_new or trigger == "tap" or not old) and session_id not in reading_now:
+            start_reading(session_id, photo, signs)       # read it while we answer
+            extra = READING[language]
+            sign_mode = "reading started"
+        elif session_id in reading_now:
+            sign_mode = "still reading"
 
     signature = scene_signature(objects)
     scene_changed = before != signature
     last_scene_of_session[session_id] = signature
 
     text = detector.build_text(objects, language)
-    if sign_text:
-        text += " " + SIGN_SAYS[language].format(sign_text)
+    if extra:
+        text += " " + extra
 
     total_ms = elapsed_ms(start)
     print(f"/describe ({trigger})  yolo {yolo_ms} ms · depth {depth_ms} ms ({depth_mode}) · "
-          f"ocr {ocr_ms} ms · total {total_ms} ms")
+          f"sign: {sign_mode} · total {total_ms} ms")
 
     return {
         "text": text,
         "scene_changed": scene_changed,
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,
-        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "ocr": ocr_ms, "total": total_ms},
+        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": total_ms},
     }
 
 
@@ -227,18 +277,23 @@ async def ask(
     detector.update_hazards(objects)
     alert = detector.build_alert(objects, language, depth.closest_in_front(dmap))
     sign_text = None
+    sign_mode = "-"
     if intent == "sign":
         signs = [o for o in objects if o["name"] == "sign"]
-        await run_in_threadpool(reader.read_signs, photo, signs)
-        texts = [o["text"] for o in signs if o.get("text")]
-        sign_text = " · ".join(texts) if texts else None
+        if signs:
+            sign_text = known_sign(session_id, signs)      # /describe already read this sign?
+            sign_mode = "remembered"
+            if not sign_text:
+                sign_text = await read_and_remember(session_id, photo, signs)
+                sign_mode = "read"
+            not_said_yet.discard(session_id)               # said now: don't say it again in /describe
     vision_ms = elapsed_ms(vision_start)
 
     # 3) The answer
     text = asker.answer(intent, wanted, objects, alert, sign_text, language)
     total_ms = elapsed_ms(start)
     print(f"/ask  \"{question}\" -> {intent} {wanted or ''} · whisper {whisper_ms} ms · "
-          f"vision {vision_ms} ms · total {total_ms} ms")
+          f"vision {vision_ms} ms (sign {sign_mode}) · total {total_ms} ms")
 
     return {
         "question": question,
