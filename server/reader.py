@@ -10,10 +10,11 @@ import time
 import numpy as np
 from PIL import Image
 import easyocr
+from easyocr.utils import reformat_input
 
 # Two readers: one model for both mixed Latin letters up with Arabic digits ("E" read as "٤").
 reader_en = easyocr.Reader(["en"], gpu=False, verbose=False)        # English + French (no accents)
-reader_ar = easyocr.Reader(["ar", "en"], gpu=False, verbose=False)  # Arabic, only on the parts English can't read
+reader_ar = easyocr.Reader(["ar", "en"], gpu=False, verbose=False)  # Arabic
 
 MIN_CONF = 0.30     # ignore text EasyOCR is less than 30% sure about
 GROW = 0.40         # YOLO's box often holds only part of the sign: grow it 40% on each side
@@ -65,40 +66,17 @@ def clean(word: str) -> str:
     return word
 
 
-def pieces(reader, picture, dx=0, dy=0):
-    """One reader -> list of (top, bottom, left, right, text, confidence), in the sign's coordinates."""
-    out = []
-    for corners, text, conf in reader.readtext(np.array(picture), canvas_size=MAX_SIDE):
-        xs = [p[0] + dx for p in corners]
-        ys = [p[1] + dy for p in corners]
-        out.append((min(ys), max(ys), min(xs), max(xs), text, conf))
-    return out
-
-
 def is_arabic(text: str) -> bool:
     """Real Arabic words: Arabic letters, no Latin letters, no Arabic digits (those are misread Latin)."""
     return (len(ARABIC_LETTERS.findall(text)) >= 2
             and not LATIN.search(text) and not ARABIC_DIGITS.search(text))
 
 
-def read_arabic(part: Image.Image, p) -> list:
-    """Read one piece English could not read, with the Arabic reader."""
-    top, bottom, left, right = p[0], p[1], p[2], p[3]
-    m = 8                                              # small margin around the piece
-    box = (max(0, int(left - m)), max(0, int(top - m)),
-           min(part.width, int(right + m)), min(part.height, int(bottom + m)))
-    region = part.crop(box)
-    if region.height < 80:                             # tiny text: enlarge it
-        scale = 80 / max(1, region.height)
-        region = region.resize((int(region.width * scale), 80), Image.LANCZOS)
-    else:
-        scale = 1
-    found = []
-    for r in pieces(reader_ar, region):
-        if r[5] >= MIN_CONF and is_arabic(r[4]):
-            found.append((box[1] + r[0] / scale, box[1] + r[1] / scale,
-                          box[0] + r[2] / scale, box[0] + r[3] / scale, r[4], r[5]))
-    return found
+def to_piece(corners, text, conf):
+    """EasyOCR result -> (top, bottom, left, right, text, confidence)."""
+    xs = [p[0] for p in corners]
+    ys = [p[1] for p in corners]
+    return (min(ys), max(ys), min(xs), max(xs), text, conf)
 
 
 def in_reading_order(found):
@@ -120,13 +98,28 @@ def in_reading_order(found):
 
 
 def read_text(image: Image.Image, box=None) -> str:
-    """English/French first; the pieces English could not read go to the Arabic reader."""
+    """Find WHERE the text is once, then read it: English/French first,
+    and only the pieces English could not read with the Arabic reader."""
     part = crop(image, box) if box else image
-    english = pieces(reader_en, part)
+    img, grey = reformat_input(np.array(part))
+
+    # 1) Detection (the slow part), done only once: where are the lines of text?
+    horizontal, free = reader_en.detect(img, canvas_size=MAX_SIDE)
+    horizontal, free = horizontal[0], free[0]
+    if not horizontal and not free:
+        return ""
+
+    # 2) Recognition in English/French
+    english = [to_piece(*r) for r in reader_en.recognize(grey, horizontal, free)]
     good = [p for p in english if p[5] >= MIN_CONF and LATIN.search(p[4])]
+
+    # 3) Recognition in Arabic, only for the pieces English could not read
     unread = [p for p in english if p not in good]
-    for p in unread:
-        good += read_arabic(part, p)
+    if unread:
+        boxes = [[int(p[2]), int(p[3]), int(p[0]), int(p[1])] for p in unread]   # x_min, x_max, y_min, y_max
+        arabic = [to_piece(*r) for r in reader_ar.recognize(grey, boxes, [])]
+        good += [a for a in arabic if a[5] >= MIN_CONF and is_arabic(a[4])]
+
     return in_reading_order(good)
 
 

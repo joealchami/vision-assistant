@@ -1,0 +1,158 @@
+"""Step 4.6 B: understand the user's spoken question and build the answer for /ask.
+
+Four kinds of questions, in English, French and Arabic (also Lebanese):
+  sign     "What does the sign say?"   "شو مكتوب؟"         "Qu'est-ce qui est écrit ?"
+  where    "Where is the door?"        "وين الباب؟"        "Où est la porte ?"
+  safe     "Can I walk?"               "فيني امشي؟"        "Je peux avancer ?"
+  describe "What is in front of me?"   "شو في قدامي؟"      "Qu'est-ce qu'il y a devant moi ?"
+"""
+import re
+
+import detector
+
+# Words that tell us what kind of question it is (all lowercase, Arabic without "ال" and diacritics)
+INTENTS = {
+    "sign": ["say", "says", "written", "write", "read", "sign", "text",
+             "مكتوب", "مكتوبه", "اقرا", "اقرأ", "قرا", "لافته", "يافطه", "لوحه", "كتابه",
+             "écrit", "ecrit", "lire", "lis", "panneau", "affiche"],
+    "where": ["where", "وين", "اين", "أين", "فين", "où", "ou est", "ou se"],
+    "safe": ["safe", "can i walk", "can i go", "walk", "clear", "danger",
+             "امشي", "فيني", "فيي", "امان", "آمن", "خطر",
+             "sûr", "sur", "avancer", "marcher", "passer", "danger"],
+    "describe": ["what", "front", "around", "see", "describe", "there",
+                 "شو", "ماذا", "قدامي", "قدام", "حولي", "شايف", "صف",
+                 "quoi", "devant", "autour", "vois", "décris", "decris", "qu'est"],
+}
+
+# Words for each of our classes, in the three languages (Arabic without "ال")
+OBJECT_WORDS = {
+    "door": ["door", "باب", "porte"],
+    "stairs": ["stairs", "stair", "steps", "درج", "سلم", "escalier", "marches"],
+    "chair": ["chair", "seat", "كرسي", "chaise"],
+    "table": ["table", "desk", "طاوله", "طاولة", "ميز", "bureau"],
+    "person": ["person", "people", "someone", "man", "woman", "شخص", "حدا", "رجل", "امراه", "personne", "quelqu"],
+    "car": ["car", "سياره", "سيارة", "voiture"],
+    "bus": ["bus", "باص"],
+    "truck": ["truck", "شاحنه", "kamion", "camion"],
+    "motorcycle": ["motorcycle", "motorbike", "موتو", "دراجه ناريه", "moto"],
+    "bicycle": ["bicycle", "bike", "بسكليت", "دراجه", "vélo", "velo"],
+    "pole": ["pole", "post", "عمود", "poteau"],
+    "tree": ["tree", "شجره", "شجرة", "arbre"],
+    "bench": ["bench", "مقعد", "banc"],
+    "bin": ["bin", "trash", "garbage", "زباله", "حاويه", "poubelle"],
+    "traffic light": ["traffic light", "light", "اشاره", "إشارة", "feu"],
+    "cone": ["cone", "مخروط", "cône", "cone"],
+    "couch": ["couch", "sofa", "كنبه", "كنباي", "canapé", "canape"],
+    "sign": ["sign", "لافته", "يافطه", "panneau"],
+}
+
+# "The door is on your right, about 3 meters."
+WHERE_SHORT = {
+    "en": {"center": "in front of you", "left": "on your left", "right": "on your right"},
+    "ar": {"center": "قدّامك", "left": "على يسارك", "right": "على يمينك"},
+    "fr": {"center": "devant vous", "left": "à votre gauche", "right": "à votre droite"},
+}
+FOUND = {"en": "{thing} {verb} {where}{dist}.",
+         "ar": "{thing} {where}{dist}.",
+         "fr": "{thing} est {where}{dist}."}
+FOUND_DIST = {"en": ", about {} meters", "ar": "، على بعد {} متر تقريبًا", "fr": ", à environ {} mètres"}
+NOT_FOUND = {"en": "I don't see {thing} right now. Turn slowly and ask again.",
+             "ar": "ما عم شوف {thing} هلّق. لفّ شوي شوي واسأل مرّة تانية.",
+             "fr": "Je ne vois pas de {thing} pour l'instant. Tournez lentement et redemandez."}
+NO_SIGN = {"en": "I don't see a sign right now.",
+           "ar": "ما عم شوف يافطة هلّق.",
+           "fr": "Je ne vois pas de panneau pour l'instant."}
+SIGN_UNREADABLE = {"en": "There is a sign, but I can't read it. Try getting a bit closer.",
+                   "ar": "في يافطة، بس ما قدرت اقراها. قرّب شوي.",
+                   "fr": "Il y a un panneau, mais je ne peux pas le lire. Approchez-vous un peu."}
+SIGN_SAYS = {"en": "The sign says: {}.", "ar": "مكتوب على اليافطة: {}.", "fr": "Le panneau indique : {}."}
+CLEAR = {"en": "The way in front of you looks clear.",
+         "ar": "الطريق قدّامك بيبيّن فاضي.",
+         "fr": "Le chemin devant vous semble libre."}
+NO_SPEECH = {"en": "I didn't hear a question. Double-tap and ask again.",
+             "ar": "ما سمعت سؤال. دقّ مرّتين واسأل مرّة تانية.",
+             "fr": "Je n'ai pas entendu de question. Touchez deux fois et redemandez."}
+NOT_UNDERSTOOD = {"en": "I didn't understand. You can ask: what is in front of me, where is the door, "
+                        "what does the sign say, or can I walk.",
+                  "ar": "ما فهمت. فيك تسأل: شو في قدّامي، وين الباب، شو مكتوب، أو فيني امشي.",
+                  "fr": "Je n'ai pas compris. Vous pouvez demander : qu'est-ce qu'il y a devant moi, "
+                        "où est la porte, qu'est-ce qui est écrit, ou je peux avancer."}
+
+
+def normalize(text: str) -> str:
+    """Lowercase, no Arabic diacritics, ة→ه, أ/إ/آ→ا, and 'ال' removed at the start of words."""
+    t = text.lower()
+    t = re.sub(r"[\u064B-\u0652]", "", t)                 # Arabic diacritics
+    t = t.replace("ة", "ه").replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+    t = re.sub(r"(^|\s)ال", r"\1", t)                      # "الباب" -> "باب"
+    return re.sub(r"[؟?!.,،]", " ", t)
+
+
+def has_word(text: str, words) -> bool:
+    return any(w in text for w in words)
+
+
+def understand(question: str):
+    """-> (intent, object name or None). intent: sign, where, safe, describe or None."""
+    q = f" {normalize(question)} "
+    wanted = next((name for name, words in OBJECT_WORDS.items()
+                   if has_word(q, [normalize(w) for w in words])), None)
+    if has_word(q, [normalize(w) for w in INTENTS["sign"]]):
+        return "sign", None
+    if has_word(q, [normalize(w) for w in INTENTS["where"]]):
+        return ("where", wanted) if wanted else ("describe", None)
+    if has_word(q, [normalize(w) for w in INTENTS["safe"]]):
+        return "safe", None
+    if has_word(q, [normalize(w) for w in INTENTS["describe"]]) or wanted:
+        return "describe", None
+    return None, None
+
+
+def the(name: str, lang: str) -> str:
+    """'the door' / 'الباب' / 'la porte' (capitalized for the start of a sentence)."""
+    one = detector.ONE[lang][name]
+    if lang == "en":
+        word = re.sub(r"^(a|an) ", "", one)
+        return f"The {word}"
+    if lang == "ar":
+        return "ال" + one
+    if one.startswith("une "):
+        word = one[4:]
+        return ("L'" if word[0] in "aeiouéh" else "La ") + word
+    word = one[3:] if one.startswith("un ") else one
+    return ("L'" if word[0] in "aeiouéh" else "Le ") + word
+
+
+def answer(intent, wanted, objects, alert, sign_text, lang):
+    """Build the spoken answer from what YOLO, depth and OCR saw."""
+    lang = lang if lang in NOT_UNDERSTOOD else "en"
+
+    if intent == "sign":
+        signs = [o for o in objects if o["name"] == "sign"]
+        if not signs:
+            return NO_SIGN[lang]
+        return SIGN_SAYS[lang].format(sign_text) if sign_text else SIGN_UNREADABLE[lang]
+
+    if intent == "where":
+        found = [o for o in objects if o["name"] == wanted]
+        if not found:
+            if lang == "fr":
+                thing = detector.NAMES["fr"][wanted][0]
+            else:
+                thing = detector.ONE[lang][wanted]
+            return NOT_FOUND[lang].format(thing=thing)
+        nearest = min(found, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)
+        dist = ""
+        if nearest["distance_m"] is not None:
+            dist = FOUND_DIST[lang].format(detector.meters(nearest["distance_m"]))
+        verb = "are" if wanted in ("stairs", "person") and lang == "en" and wanted == "stairs" else "is"
+        text = FOUND[lang].format(thing=the(wanted, lang), verb=verb,
+                                  where=WHERE_SHORT[lang][nearest["position"]], dist=dist)
+        return text
+
+    if intent == "safe":
+        return alert["text"] if alert else CLEAR[lang]
+
+    # describe
+    text = detector.build_text(objects, lang)
+    return f"{alert['text']} {text}" if alert else text

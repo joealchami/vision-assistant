@@ -35,3 +35,5 @@ web/firebase.json
 
 # OCR test output
 server/last_sign.txt
+
+server/last_question.txt

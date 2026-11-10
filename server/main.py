@@ -1,11 +1,10 @@
 """
-Vision Assistant - AI server (steps 4.3–4.7 + 4.6 A)
+Vision Assistant - AI server (steps 4.3–4.7 + 4.6)
 
-/describe uses the real AI: YOLO (what + where), Depth Anything (how far)
-and EasyOCR (what a sign says).
+/describe: YOLO (what + where), Depth Anything (how far) and EasyOCR (what a sign says).
+/ask: Whisper turns the spoken question into text, then the same AI answers it.
 Speed: depth runs on a small image and is reused while the scene does not move;
 a sign is read once when it appears, and again only when the user taps.
-/ask is still fake: Whisper comes in step 4.6 B.
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
 
@@ -18,8 +17,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 
+import asker
 import depth
 import detector
+import listener
 import reader
 
 app = FastAPI(title="Vision Assistant server", version="1")
@@ -27,23 +28,7 @@ app = FastAPI(title="Vision Assistant server", version="1")
 LANGUAGES = {"en", "ar", "fr"}
 STILL = 0.04   # boxes moved less than 4% of the photo = the scene did not move
 
-SIGN_SAYS = {"en": "The sign says: {}.",
-             "ar": "مكتوب على اللافتة: {}.",
-             "fr": "Le panneau indique : {}."}
-
-# Fake answer for /ask (Whisper comes in step 4.6 B).
-FAKE_ANSWER = {
-    "question": {
-        "en": "Where is the door?",
-        "ar": "أين الباب؟",
-        "fr": "Où est la porte ?",
-    },
-    "text": {
-        "en": "The door is on your right, about 3 meters away.",
-        "ar": "الباب على يمينك، على بعد 3 أمتار تقريبًا.",
-        "fr": "La porte est à votre droite, à environ 3 mètres.",
-    },
-}
+SIGN_SAYS = asker.SIGN_SAYS
 
 # Per session: what was seen last, the last depth map, and the last sign text.
 last_scene_of_session: dict[str, list] = {}
@@ -61,7 +46,8 @@ def warm_up():
     detector.detect(blank)
     depth.depth_map(blank)
     reader.read_text(blank)
-    print("YOLO + depth + OCR ready")
+    listener.warm_up()
+    print("YOLO + depth + OCR + Whisper ready")
 
 
 # ---------------------------------------------------------------
@@ -211,17 +197,53 @@ async def ask(
 ):
     start = time.perf_counter()
     check_language(language)
-
-    if not await image.read():
-        raise error(400, "bad_image", "The photo is empty.")
-    if not await audio.read():
+    photo = open_photo(await image.read())
+    sound = await audio.read()
+    if not sound:
         raise error(400, "bad_audio", "The recording is empty.")
 
-    # Still fake (Whisper comes in step 4.6 B).
+    # 1) Whisper: voice -> text (the app's language is a hint: much better for Arabic)
+    whisper_start = time.perf_counter()
+    try:
+        question, _ = await run_in_threadpool(listener.transcribe, io.BytesIO(sound), language)
+    except Exception:
+        raise error(400, "bad_audio", "This recording could not be read.")
+    whisper_ms = elapsed_ms(whisper_start)
+
+    if not question:
+        return {"question": "", "text": asker.NO_SPEECH[language], "understood": False,
+                "reason": "no_speech", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
+
+    intent, wanted = asker.understand(question)
+    if intent is None:
+        return {"question": question, "text": asker.NOT_UNDERSTOOD[language], "understood": False,
+                "reason": "not_understood", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
+
+    # 2) The same AI as /describe: what, where, how far (and the sign only if asked)
+    vision_start = time.perf_counter()
+    objects = await run_in_threadpool(detector.detect, photo)
+    dmap = await run_in_threadpool(depth.depth_map, photo)
+    depth.add_distances(objects, dmap)
+    detector.update_hazards(objects)
+    alert = detector.build_alert(objects, language, depth.closest_in_front(dmap))
+    sign_text = None
+    if intent == "sign":
+        signs = [o for o in objects if o["name"] == "sign"]
+        await run_in_threadpool(reader.read_signs, photo, signs)
+        texts = [o["text"] for o in signs if o.get("text")]
+        sign_text = " · ".join(texts) if texts else None
+    vision_ms = elapsed_ms(vision_start)
+
+    # 3) The answer
+    text = asker.answer(intent, wanted, objects, alert, sign_text, language)
+    total_ms = elapsed_ms(start)
+    print(f"/ask  \"{question}\" -> {intent} {wanted or ''} · whisper {whisper_ms} ms · "
+          f"vision {vision_ms} ms · total {total_ms} ms")
+
     return {
-        "question": FAKE_ANSWER["question"][language],
-        "text": FAKE_ANSWER["text"][language],
+        "question": question,
+        "text": text,
         "understood": True,
         "reason": None,
-        "timing_ms": {"total": elapsed_ms(start)},
+        "timing_ms": {"whisper": whisper_ms, "vision": vision_ms, "total": total_ms},
     }

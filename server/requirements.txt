@@ -11,3 +11,7 @@ ultralytics             # YOLO: what is in the photo and where (detector.py)
 transformers            # Depth Anything: how far things are, in meters (depth.py)
 
 easyocr                 # reads the text on signs, Arabic + English (reader.py)
+
+faster-whisper          # turns the user's spoken question into text (listener.py)
+
+av<14                   # opens the audio for Whisper; version 14+ breaks faster-whisper
