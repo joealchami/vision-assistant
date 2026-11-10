@@ -1,16 +1,82 @@
 rules_version = '2';
 
+// Vision Assistant - Firestore security rules, version 2 (step 6.5: family access).
+// Copy this whole file into Firebase console -> Firestore -> Rules -> Publish.
+//
+// Who can do what:
+//   - A user reads and writes ONLY their own users/{uid} and everything inside it.
+//   - Family: the owner invites an email (invites/...). The invited person signs in
+//     with that email (verified) and accepts: that creates access/{ownerUid}_{memberUid}.
+//     From then on they can READ the owner's profile and sessions, never write.
+//   - Everything else stays locked.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // A user's profile: only that user can read or write it.
-    match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    function signedIn() {
+      return request.auth != null;
     }
 
-    // Everything inside the profile (sessions, events): same rule.
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // The signed-in person's email, in small letters ("" if the account has none).
+    function myEmail() {
+      return request.auth.token.get('email', '').lower();
+    }
+
+    // Google accounts are always verified. Email + password accounts must click the
+    // link Firebase sends, otherwise anyone could type someone else's email.
+    function verified() {
+      return request.auth.token.get('email_verified', false) == true;
+    }
+
+    // Has this person accepted an invite from the owner {uid}?
+    function isFamily(uid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/access/$(uid + '_' + request.auth.uid));
+    }
+
+    // ---------------------------------------------------------------- users
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+      allow read: if isFamily(uid);
+
+      // Sessions, events and anything else inside the profile.
+      match /{document=**} {
+        allow read, write: if isOwner(uid);
+        allow read: if isFamily(uid);
+      }
+    }
+
+    // ---------------------------------------------------------------- invites
+    // invites/{ownerUid}_{email}: the owner invites someone by email.
+    match /invites/{inviteId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.email == request.resource.data.email.lower()
+        && inviteId == request.auth.uid + '_' + request.resource.data.email;
+
+      // The owner sees and cancels their invites; the invited person (with a
+      // verified email) sees them and removes them when accepting.
+      allow read, delete: if signedIn()
+        && (resource.data.ownerUid == request.auth.uid
+            || (verified() && resource.data.email == myEmail()));
+    }
+
+    // ---------------------------------------------------------------- access
+    // access/{ownerUid}_{memberUid}: created by the invited person when accepting,
+    // only if there is an invite for their own verified email.
+    match /access/{accessId} {
+      allow create: if signedIn() && verified()
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.memberEmail == myEmail()
+        && accessId == request.resource.data.ownerUid + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.ownerUid + '_' + myEmail()));
+
+      // The owner removes a member; a member can leave.
+      allow read, delete: if signedIn()
+        && (resource.data.ownerUid == request.auth.uid || resource.data.memberUid == request.auth.uid);
     }
 
     // Everything else stays locked.

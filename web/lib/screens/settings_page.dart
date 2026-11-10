@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../services/dashboard_data.dart';
+import '../services/family_service.dart';
 import '../services/web_auth.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
@@ -13,7 +14,7 @@ import '../theme/app_text.dart';
 /// and values as the phone (app_settings.dart -> toMap). The phone reads them
 /// when the app opens.
 ///
-/// Family access, emails and "Your data" come in step 6.5.
+/// Family access (step 6.5a): invite people by email, see who can view, remove them.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.uid});
 
@@ -176,11 +177,17 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
 
+            // ------------------------------------------------ Family access
+            _section(
+              'Family access',
+              'People you invite can see your sessions and statistics. They cannot change settings or delete anything.',
+              [_FamilyAccess(uid: widget.uid, ownerName: _name.text.trim().isEmpty ? 'Someone' : _name.text.trim(), toast: _toast)],
+            ),
+
             // ------------------------------------------------ Live watching
             _section(
               'Live watching',
-              'Family can watch a session while the phone is in use. The phone always says who started watching. '
-                  '(Inviting family comes in step 6.5.)',
+              'Family can watch a session while the phone is in use. The phone always says who started watching.',
               [
                 _switch('Allow family to watch live', 'You can turn it off at any time', 'letFamilyWatch',
                     get('letFamilyWatch')),
@@ -297,6 +304,184 @@ class _SettingsPageState extends State<SettingsPage> {
             value: on,
             activeTrackColor: AppColors.teal,
             onChanged: (v) => _save(key, v),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Settings -> Family access: invite by email, pending invites, members.
+/// There is no email sending (no server on the free plan): after inviting, tell
+/// the person to open the dashboard and sign in with that same email.
+class _FamilyAccess extends StatefulWidget {
+  const _FamilyAccess({required this.uid, required this.ownerName, required this.toast});
+
+  final String uid;
+  final String ownerName;
+  final void Function(String text, {bool error}) toast;
+
+  @override
+  State<_FamilyAccess> createState() => _FamilyAccessState();
+}
+
+class _FamilyAccessState extends State<_FamilyAccess> {
+  final _email = TextEditingController();
+  late final Stream<List<Invite>> _invites = FamilyService.invitesSentBy(widget.uid);
+  late final Stream<List<Access>> _members = FamilyService.membersOf(widget.uid);
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _invite() async {
+    setState(() => _busy = true);
+    final problem = await FamilyService.invite(email: _email.text, ownerName: widget.ownerName);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (problem != null) {
+      widget.toast(problem, error: true);
+    } else {
+      widget.toast('Invite saved. Tell them to open the dashboard and sign in with ${FamilyService.normalize(_email.text)}.');
+      _email.clear();
+    }
+  }
+
+  Future<void> _confirm(String question, Future<void> Function() action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Text(question),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.red),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await action();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            SizedBox(
+              width: 320,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Invite by email',
+                      style: AppText.wBody.copyWith(color: AppColors.navy, fontWeight: FontWeight.w700, fontSize: 15)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(hintText: 'family@example.com'),
+                    onSubmitted: (_) => _busy ? null : _invite(),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 52,
+              child: TextButton(
+                onPressed: _busy ? null : _invite,
+                style: TextButton.styleFrom(
+                  backgroundColor: AppColors.teal,
+                  foregroundColor: AppColors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text('Send invite'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        StreamBuilder<List<Access>>(
+          stream: _members,
+          builder: (context, snap) => Column(
+            children: [
+              for (final m in snap.data ?? const <Access>[])
+                _person(
+                  letter: (m.memberName.isNotEmpty ? m.memberName : m.memberEmail).substring(0, 1).toUpperCase(),
+                  title: m.memberName.isNotEmpty ? '${m.memberName} (${m.memberEmail})' : m.memberEmail,
+                  subtitle: 'Can view sessions and statistics',
+                  button: 'Remove',
+                  onPressed: () => _confirm(
+                    'Remove ${m.memberEmail}? They will no longer see your sessions.',
+                    () => FamilyService.removeAccess(m.id),
+                  ),
+                ),
+              if (snap.hasError) Text('Could not read family members (${snap.error}).'),
+            ],
+          ),
+        ),
+        StreamBuilder<List<Invite>>(
+          stream: _invites,
+          builder: (context, snap) => Column(
+            children: [
+              for (final i in snap.data ?? const <Invite>[])
+                _person(
+                  letter: '?',
+                  title: i.email,
+                  subtitle: 'Invite pending: they sign in to the dashboard with this email to accept',
+                  button: 'Cancel invite',
+                  onPressed: () => _confirm('Cancel the invite for ${i.email}?', () => FamilyService.cancelInvite(i.id)),
+                ),
+              if (snap.hasError) Text('Could not read invites (${snap.error}).'),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _person({
+    required String letter,
+    required String title,
+    required String subtitle,
+    required String button,
+    required VoidCallback onPressed,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: AppColors.gray100, borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: AppColors.navy,
+            child: Text(letter, style: AppText.wBody.copyWith(color: AppColors.white, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: AppText.wBody.copyWith(color: AppColors.navy, fontWeight: FontWeight.w700)),
+                Text(subtitle, style: AppText.wSmall.copyWith(color: AppColors.muted)),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onPressed,
+            style: TextButton.styleFrom(foregroundColor: AppColors.red),
+            child: Text(button),
           ),
         ],
       ),
