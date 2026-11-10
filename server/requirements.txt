@@ -1,4 +1,13 @@
-   fastapi
-   uvicorn[standard]
-   python-multipart
-   ultralytics
+# Vision Assistant server - Python packages
+# Install them all with:  python -m pip install -r requirements.txt
+
+# The web server
+fastapi                 # the API: /health, /describe, /ask 
+uvicorn[standard]       # runs the server (python -m uvicorn main:app ...)
+python-multipart        # receives the photo (and later the audio) sent by the app
+
+# The AI
+ultralytics             # YOLO: what is in the photo and where (detector.py)
+transformers            # Depth Anything: how far things are, in meters (depth.py)
+
+easyocr                 # reads the text on signs, Arabic + English (reader.py)

@@ -1,4 +1,4 @@
-"""Step 4.3 + 4.4 + 4.5b: object detection with YOLO, sentences and alerts for /describe.
+"""Steps 4.3–4.7: object detection with YOLO, sentences and alerts for /describe.
 
 Test alone:  python detector.py "C:\\path\\to\\photo.jpg" en
 """
@@ -11,7 +11,17 @@ from ultralytics import YOLO
 # Our own model, trained on our 18 classes (step 4.5b).
 # To compare with the old pretrained one, put back: "yolov8n-oiv7.pt"
 MODEL_PATH = "nav_v1.pt"
-CONF = 0.30          # ignore detections YOLO is less than 30% sure about
+IMGSZ = 416          # step 4.7: 416 px instead of 640 = about 2x faster
+BASE_CONF = 0.20     # YOLO gives us everything above 20%, then each class has its own minimum
+
+# Step 4.7 fixes: how sure YOLO must be, per class (default 30%).
+MIN_CONF = {
+    "person": 0.25,  # missed people: accept a bit less sure (missing a person is worse)
+    "door": 0.55,    # windows were taken for doors
+    "bin": 0.50,     # false bins
+}
+DEFAULT_CONF = 0.30
+DOOR_MIN_BOTTOM = 0.60   # a door reaches the lower part of the photo; a window usually doesn't
 
 model = YOLO(MODEL_PATH)   # loaded once, when the server starts
 
@@ -33,7 +43,26 @@ MAPPING = {
 OBSTACLES = {"person", "chair", "table", "car", "bus", "truck", "motorcycle",
              "bicycle", "pole", "tree", "bench", "bin", "cone", "couch"}
 
-# (singular, plural) in each language
+# Name when there is ONE: "a chair", "stairs", "une chaise", "باب" (no "1 stairs")
+ONE = {
+    "en": {"person": "a person", "chair": "a chair", "table": "a table", "door": "a door",
+           "stairs": "stairs", "car": "a car", "bus": "a bus", "truck": "a truck",
+           "motorcycle": "a motorcycle", "bicycle": "a bicycle", "pole": "a pole", "tree": "a tree",
+           "bench": "a bench", "bin": "a bin", "traffic light": "a traffic light", "cone": "a cone",
+           "couch": "a couch", "sign": "a sign"},
+    "ar": {"person": "شخص", "chair": "كرسي", "table": "طاولة", "door": "باب", "stairs": "درج",
+           "car": "سيارة", "bus": "باص", "truck": "شاحنة", "motorcycle": "دراجة نارية",
+           "bicycle": "دراجة هوائية", "pole": "عمود", "tree": "شجرة", "bench": "مقعد",
+           "bin": "حاوية نفايات", "traffic light": "إشارة سير", "cone": "مخروط", "couch": "كنبة",
+           "sign": "لافتة"},
+    "fr": {"person": "une personne", "chair": "une chaise", "table": "une table", "door": "une porte",
+           "stairs": "un escalier", "car": "une voiture", "bus": "un bus", "truck": "un camion",
+           "motorcycle": "une moto", "bicycle": "un vélo", "pole": "un poteau", "tree": "un arbre",
+           "bench": "un banc", "bin": "une poubelle", "traffic light": "un feu de circulation",
+           "cone": "un cône", "couch": "un canapé", "sign": "un panneau"},
+}
+
+# (singular, plural): the plural is used with a number, "3 chairs"
 NAMES = {
     "en": {"person": ("person", "people"), "chair": ("chair", "chairs"), "table": ("table", "tables"),
            "door": ("door", "doors"), "stairs": ("stairs", "stairs"), "car": ("car", "cars"),
@@ -98,9 +127,18 @@ def position_of(left, right):
     return "center"
 
 
+def keep(name, conf, box):
+    """Step 4.7 fixes: each class has its own minimum, and a door must reach the lower part."""
+    if conf < MIN_CONF.get(name, DEFAULT_CONF):
+        return False
+    if name == "door" and box[3] < DOOR_MIN_BOTTOM:
+        return False                      # high up in the photo: probably a window
+    return True
+
+
 def detect(image):
     """Run YOLO on one photo (file path, PIL image or numpy array). Returns our objects only."""
-    result = model(image, imgsz=640, conf=CONF, verbose=False)[0]
+    result = model(image, imgsz=IMGSZ, conf=BASE_CONF, verbose=False)[0]
     objects = []
     for box in result.boxes:
         raw = result.names[int(box.cls)]
@@ -108,6 +146,8 @@ def detect(image):
         if name is None:
             continue                      # House, Plant... not useful for a blind user
         left, top, right, bottom = [round(float(v), 3) for v in box.xyxyn[0]]
+        if not keep(name, float(box.conf), (left, top, right, bottom)):
+            continue
         pos = position_of(left, right)
         big = (bottom - top) > 0.4        # first guess, before we know the meters
         hazard = name == "stairs" or (name in OBSTACLES and pos == "center" and big)
@@ -134,8 +174,15 @@ def update_hazards(objects):
     return objects
 
 
+def say_count(lang, name, n):
+    """1 -> 'a chair' / 'stairs' / 'باب'; 3 -> '3 chairs'."""
+    if n == 1:
+        return ONE[lang][name]
+    return f"{n} {NAMES[lang][name][1]}"
+
+
 def build_text(objects, lang="en"):
-    """'In front of you: 1 table and 5 chairs, about 1.5 meters. On your left: 1 door, about 3 meters.'"""
+    """'In front of you: a table and 5 chairs, about 1.5 meters. On your left: a door, about 3 meters.'"""
     lang = lang if lang in NAMES else "en"
     if not objects:
         return NOTHING[lang]
@@ -145,7 +192,7 @@ def build_text(objects, lang="en"):
         if not group:
             continue
         counts = Counter(o["name"] for o in group)
-        items = [f"{n} {NAMES[lang][name][0 if n == 1 else 1]}" for name, n in counts.most_common()]
+        items = [say_count(lang, name, n) for name, n in counts.most_common()]
         listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + AND[lang] + items[-1]
         dists = [o["distance_m"] for o in group if o["distance_m"] is not None]
         if dists:                                   # the closest one in this direction
@@ -181,7 +228,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     photo = sys.argv[1]
     lang = sys.argv[2] if len(sys.argv) > 2 else "en"
-    model(photo, verbose=False)           # warm-up: the first run is always slow
+    model(photo, imgsz=IMGSZ, verbose=False)   # warm-up: the first run is always slow
     start = time.time()
     objs = detect(photo)
     ms = round((time.time() - start) * 1000)

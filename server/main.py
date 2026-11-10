@@ -1,8 +1,11 @@
 """
-Vision Assistant - AI server (step 4.4)
+Vision Assistant - AI server (steps 4.3–4.7 + 4.6 A)
 
-/describe uses the real AI: YOLO (what + where) and Depth Anything (how far).
-/ask is still fake: Whisper + answers come in step 4.6.
+/describe uses the real AI: YOLO (what + where), Depth Anything (how far)
+and EasyOCR (what a sign says).
+Speed: depth runs on a small image and is reused while the scene does not move;
+a sign is read once when it appears, and again only when the user taps.
+/ask is still fake: Whisper comes in step 4.6 B.
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
 
@@ -17,12 +20,18 @@ from PIL import Image, UnidentifiedImageError
 
 import depth
 import detector
+import reader
 
 app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
+STILL = 0.04   # boxes moved less than 4% of the photo = the scene did not move
 
-# Fake answer for /ask (Whisper + the caption model go here in step 4.6).
+SIGN_SAYS = {"en": "The sign says: {}.",
+             "ar": "مكتوب على اللافتة: {}.",
+             "fr": "Le panneau indique : {}."}
+
+# Fake answer for /ask (Whisper comes in step 4.6 B).
 FAKE_ANSWER = {
     "question": {
         "en": "Where is the door?",
@@ -36,8 +45,10 @@ FAKE_ANSWER = {
     },
 }
 
-# Remembers what was seen last in each session, to fill "scene_changed".
+# Per session: what was seen last, the last depth map, and the last sign text.
 last_scene_of_session: dict[str, list] = {}
+last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
+last_sign_of_session: dict[str, str] = {}        # session_id -> text of the last sign read
 
 
 # ---------------------------------------------------------------
@@ -49,7 +60,8 @@ def warm_up():
     blank = Image.new("RGB", (640, 480))
     detector.detect(blank)
     depth.depth_map(blank)
-    print("YOLO + depth ready")
+    reader.read_text(blank)
+    print("YOLO + depth + OCR ready")
 
 
 # ---------------------------------------------------------------
@@ -97,6 +109,19 @@ def scene_signature(objects: list) -> list:
     return sorted((o["name"], o["position"]) for o in objects)
 
 
+def scene_is_still(before: list, now: list) -> bool:
+    """Same objects, and no box moved or grew more than STILL: the user is not walking closer."""
+    if not before or len(before) != len(now):
+        return False
+    key = lambda o: (o["name"], o["position"], o["box"][0])
+    for a, b in zip(sorted(before, key=key), sorted(now, key=key)):
+        if a["name"] != b["name"]:
+            return False
+        if any(abs(x - y) > STILL for x, y in zip(a["box"], b["box"])):
+            return False
+    return True
+
+
 # ---------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------
@@ -116,30 +141,64 @@ async def describe(
     check_language(language)
     photo = open_photo(await image.read())
 
-    # Real AI: YOLO (what + where), then depth (how far).
-    # Separate thread = the server stays responsive while the models work.
+    # 1) YOLO: what + where
     yolo_start = time.perf_counter()
     objects = await run_in_threadpool(detector.detect, photo)
     yolo_ms = elapsed_ms(yolo_start)
 
+    # 2) Depth: how far. Reused if nothing moved since the last photo (safe: a box that
+    #    grows means the user walks closer, so depth runs again).
     depth_start = time.perf_counter()
-    dmap = await run_in_threadpool(depth.depth_map, photo)
+    cached = last_depth_of_session.get(session_id)
+    if cached and objects and scene_is_still(cached[0], objects):
+        dmap = cached[1]
+        depth_mode = "reused"
+    else:
+        dmap = await run_in_threadpool(depth.depth_map, photo)
+        depth_mode = "run"
     depth_ms = elapsed_ms(depth_start)
+    last_depth_of_session[session_id] = ([dict(o) for o in objects], dmap)
 
     depth.add_distances(objects, dmap)
     detector.update_hazards(objects)
     front = depth.closest_in_front(dmap)
 
+    # 3) Signs: read once when a sign appears, and again every time the user taps.
+    signs = [o for o in objects if o["name"] == "sign"]
+    before = last_scene_of_session.get(session_id) or []
+    sign_is_new = not any(name == "sign" for name, _ in before)
+    ocr_ms = 0
+    sign_text = None
+    if signs and (sign_is_new or trigger == "tap"):
+        ocr_start = time.perf_counter()
+        await run_in_threadpool(reader.read_signs, photo, signs)
+        ocr_ms = elapsed_ms(ocr_start)
+        texts = [o["text"] for o in signs if o.get("text")]
+        if texts:
+            sign_text = " · ".join(texts)
+            last_sign_of_session[session_id] = sign_text
+    elif signs and session_id in last_sign_of_session:
+        for o in signs:                          # keep the text in the objects, but don't say it again
+            o["text"] = last_sign_of_session[session_id]
+
     signature = scene_signature(objects)
-    scene_changed = last_scene_of_session.get(session_id) != signature
+    scene_changed = before != signature
     last_scene_of_session[session_id] = signature
 
+    text = detector.build_text(objects, language)
+    if sign_text:
+        text += " " + SIGN_SAYS[language].format(sign_text)
+
+    total_ms = elapsed_ms(start)
+    print(f"/describe ({trigger})  yolo {yolo_ms} ms · depth {depth_ms} ms ({depth_mode}) · "
+          f"ocr {ocr_ms} ms · total {total_ms} ms")
+
     return {
-        "text": detector.build_text(objects, language),
+        "text": text,
         "scene_changed": scene_changed,
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,
-        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": elapsed_ms(start)},
+        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "ocr": ocr_ms, "total": total_ms},
     }
 
 
@@ -158,7 +217,7 @@ async def ask(
     if not await audio.read():
         raise error(400, "bad_audio", "The recording is empty.")
 
-    # Still fake (Whisper + the caption model go here in step 4.6).
+    # Still fake (Whisper comes in step 4.6 B).
     return {
         "question": FAKE_ANSWER["question"][language],
         "text": FAKE_ANSWER["text"][language],

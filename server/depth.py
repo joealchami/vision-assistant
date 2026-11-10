@@ -1,4 +1,4 @@
-"""Step 4.4: distance in meters with Depth Anything V2 (small, indoor).
+"""Step 4.4 + 4.7: distance in meters with Depth Anything V2 (small, indoor), made fast.
 
 Test alone:  python depth.py "C:\\path\\to\\photo.jpg"
 """
@@ -6,19 +6,28 @@ import sys
 import time
 
 import numpy as np
+import torch
 from PIL import Image
-from transformers import pipeline
+from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
 # "Metric" = gives real meters. Indoor version (rooms, corridors, stairs).
 MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
 
-estimator = pipeline("depth-estimation", model=MODEL, device=-1)   # -1 = CPU
+# Step 4.7: the model's default input is 518 px. 266 px (a multiple of 14, as the model needs)
+# has about 4x fewer pixels, so it runs about 4x faster. Meters stay good enough for "about 1.5 m".
+DEPTH_SIZE = 266
+
+processor = AutoImageProcessor.from_pretrained(MODEL)
+model = AutoModelForDepthEstimation.from_pretrained(MODEL).eval()   # loaded once
 
 
 def depth_map(image: Image.Image) -> np.ndarray:
-    """One photo -> a grid of distances in meters (one number per pixel)."""
-    out = estimator(image)
-    return out["predicted_depth"].squeeze().cpu().numpy()
+    """One photo -> a grid of distances in meters (one number per pixel of the small image)."""
+    inputs = processor(images=image, size={"height": DEPTH_SIZE, "width": DEPTH_SIZE},
+                       return_tensors="pt")
+    with torch.inference_mode():                     # no training: faster, less memory
+        depth = model(**inputs).predicted_depth
+    return depth.squeeze().cpu().numpy()
 
 
 def distance_of(depth: np.ndarray, box) -> float:
@@ -62,4 +71,4 @@ if __name__ == "__main__":
     for o in objects:
         print(f"{o['name']:<14} {o['position']:<7} about {o['distance_m']} m")
     print(f"Closest straight ahead: {closest_in_front(depth):.1f} m")
-    print("Depth time:", depth_ms, "ms")
+    print(f"Depth time: {depth_ms} ms at {DEPTH_SIZE} px")
