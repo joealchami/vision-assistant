@@ -1,11 +1,13 @@
 """
-Vision Assistant - AI server (steps 4.3–4.7 + 4.6)
+Vision Assistant - AI server (steps 4.3–4.8)
 
 /describe: YOLO (what + where), Depth Anything (how far) and EasyOCR (what a sign says).
 /ask: Whisper turns the spoken question into text, then the same AI answers it.
 Speed: depth runs on a small image and is reused while the scene does not move.
 Signs are read in the BACKGROUND: /describe answers at once ("Reading the sign…"),
 and the next photo says what the sign says. /ask reuses what was read.
+Memory (4.8): the last sign read is remembered for the whole session, so the user can
+walk away and still ask "what did the sign say?".
 Answers follow docs/api-contract.md, so nothing changes for the app.
 """
 
@@ -37,7 +39,7 @@ READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…",
 # Per session: what was seen last, the last depth map, and the signs.
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
-last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read)
+last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read, when)
 reading_now: set[str] = set()                    # sessions whose sign is being read right now
 not_said_yet: set[str] = set()                   # sessions with a sign read but not spoken yet
 background_tasks: set = set()                    # keeps the background readings alive
@@ -120,11 +122,21 @@ def known_sign(session_id: str, signs: list):
     last = last_sign_of_session.get(session_id)
     if not last:
         return None
-    box, text = last
+    box, text, _ = last
     for o in signs:
         if all(abs(x - y) <= SAME_SIGN for x, y in zip(o["box"], box)):
             return text
     return None
+
+
+def last_sign(session_id: str):
+    """Step 4.8: the last sign read in this session, even if it is not in the photo any more.
+    -> (text, seconds ago) or None."""
+    last = last_sign_of_session.get(session_id)
+    if not last:
+        return None
+    _, text, when = last
+    return text, time.time() - when
 
 
 async def read_and_remember(session_id: str, photo, signs: list):
@@ -133,7 +145,7 @@ async def read_and_remember(session_id: str, photo, signs: list):
     texts = [o["text"] for o in signs if o.get("text")]
     text = " · ".join(texts) if texts else None
     if text:
-        last_sign_of_session[session_id] = (signs[0]["box"], text)
+        last_sign_of_session[session_id] = (signs[0]["box"], text, time.time())
     return text
 
 
@@ -277,6 +289,7 @@ async def ask(
     detector.update_hazards(objects)
     alert = detector.build_alert(objects, language, depth.closest_in_front(dmap))
     sign_text = None
+    remembered = None          # 4.8: (text, seconds ago) when the sign is not in the photo any more
     sign_mode = "-"
     if intent == "sign":
         signs = [o for o in objects if o["name"] == "sign"]
@@ -287,10 +300,13 @@ async def ask(
                 sign_text = await read_and_remember(session_id, photo, signs)
                 sign_mode = "read"
             not_said_yet.discard(session_id)               # said now: don't say it again in /describe
+        else:
+            remembered = last_sign(session_id)             # no sign now: the last one we read
+            sign_mode = "from memory" if remembered else "none"
     vision_ms = elapsed_ms(vision_start)
 
     # 3) The answer
-    text = asker.answer(intent, wanted, objects, alert, sign_text, language)
+    text = asker.answer(intent, wanted, objects, alert, sign_text, language, remembered)
     total_ms = elapsed_ms(start)
     print(f"/ask  \"{question}\" -> {intent} {wanted or ''} · whisper {whisper_ms} ms · "
           f"vision {vision_ms} ms (sign {sign_mode}) · total {total_ms} ms")

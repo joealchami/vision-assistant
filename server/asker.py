@@ -66,6 +66,13 @@ SIGN_UNREADABLE = {"en": "There is a sign, but I can't read it. Try getting a bi
                    "ar": "في يافطة، بس ما قدرت اقراها. قرّب شوي.",
                    "fr": "Il y a un panneau, mais je ne peux pas le lire. Approchez-vous un peu."}
 SIGN_SAYS = {"en": "The sign says: {}.", "ar": "مكتوب على اليافطة: {}.", "fr": "Le panneau indique : {}."}
+# Step 4.8: the sign is not in the photo any more, but we remember the last one we read.
+LAST_SIGN = {"en": "I don't see a sign right now. The last sign I read, {ago}, said: {text}.",
+             "ar": "ما عم شوف يافطة هلّق. آخر يافطة قريتها {ago} كان مكتوب عليها: {text}.",
+             "fr": "Je ne vois pas de panneau pour l'instant. Le dernier panneau lu, {ago}, disait : {text}."}
+AGO_NOW = {"en": "just now", "ar": "من شوي", "fr": "à l'instant"}
+AGO_MIN = {"en": "{} minutes ago", "ar": "من {} دقايق", "fr": "il y a {} minutes"}
+AGO_ONE = {"en": "a minute ago", "ar": "من دقيقة", "fr": "il y a une minute"}
 CLEAR = {"en": "The way in front of you looks clear.",
          "ar": "الطريق قدّامك بيبيّن فاضي.",
          "fr": "Le chemin devant vous semble libre."}
@@ -123,13 +130,27 @@ def the(name: str, lang: str) -> str:
     return ("L'" if word[0] in "aeiouéh" else "Le ") + word
 
 
-def answer(intent, wanted, objects, alert, sign_text, lang):
-    """Build the spoken answer from what YOLO, depth and OCR saw."""
+def ago(seconds: float, lang: str) -> str:
+    """'just now', 'a minute ago', '5 minutes ago' in the three languages."""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return AGO_NOW[lang]
+    if minutes == 1:
+        return AGO_ONE[lang]
+    return AGO_MIN[lang].format(minutes)
+
+
+def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None):
+    """Build the spoken answer from what YOLO, depth and OCR saw.
+    remembered: (text, seconds ago) of the last sign read, when no sign is in the photo (4.8)."""
     lang = lang if lang in NOT_UNDERSTOOD else "en"
 
     if intent == "sign":
         signs = [o for o in objects if o["name"] == "sign"]
         if not signs:
+            if remembered:
+                text, seconds = remembered
+                return LAST_SIGN[lang].format(ago=ago(seconds, lang), text=text)
             return NO_SIGN[lang]
         return SIGN_SAYS[lang].format(sign_text) if sign_text else SIGN_UNREADABLE[lang]
 
