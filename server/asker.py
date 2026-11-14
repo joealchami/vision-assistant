@@ -64,6 +64,23 @@ WHERE_SHORT = {
 FOUND = {"en": "{thing} {verb} {where}{dist}.",
          "ar": "{thing} {where}{dist}.",
          "fr": "{thing} est {where}{dist}."}
+
+# Step 4.15: how to reach it. "3 metres" means little without sight; steps do.
+# Left/centre/right is also too wide, so the exact side of the box is used.
+STEP = 0.75                                  # one step of an adult, in metres
+STRAIGHT = 0.08                              # this close to the middle = straight ahead
+SLIGHTLY = 0.22                              # ... and up to here = slightly to one side
+TOWARDS = {
+    "straight": {"en": "straight ahead", "ar": "قدّامك دغري", "fr": "droit devant vous"},
+    "slightly left": {"en": "slightly to your left", "ar": "شوي على يسارك",
+                      "fr": "un peu sur votre gauche"},
+    "slightly right": {"en": "slightly to your right", "ar": "شوي على يمينك",
+                       "fr": "un peu sur votre droite"},
+    "left": {"en": "on your left", "ar": "على يسارك", "fr": "sur votre gauche"},
+    "right": {"en": "on your right", "ar": "على يمينك", "fr": "sur votre droite"},
+}
+STEPS = {"en": ", about {} steps", "ar": "، حوالي {} خطوات", "fr": ", à environ {} pas"}
+ONE_STEP = {"en": ", about one step", "ar": "، خطوة وحدة", "fr": ", à environ un pas"}
 FOUND_DIST = {"en": ", about {} meters", "ar": "، على بعد {} متر تقريبًا", "fr": ", à environ {} mètres"}
 NOT_FOUND = {"en": "I don't see {thing} right now. Turn slowly and ask again.",
              "ar": "ما عم شوف {thing} هلّق. لفّ شوي شوي واسأل مرّة تانية.",
@@ -150,6 +167,23 @@ def understand(question: str):
     return None, None
 
 
+def towards(box):
+    """Where to turn, from the middle of the object's box: -0.5 is the far left."""
+    middle = (box[0] + box[2]) / 2 - 0.5
+    if abs(middle) < STRAIGHT:
+        return "straight"
+    side = "left" if middle < 0 else "right"
+    return f"slightly {side}" if abs(middle) < SLIGHTLY else side
+
+
+def in_steps(metres, lang):
+    """3 metres -> ", about 4 steps". Nothing when we have no distance."""
+    if metres is None:
+        return ""
+    steps = max(1, round(metres / STEP))
+    return ONE_STEP[lang] if steps == 1 else STEPS[lang].format(steps)
+
+
 def the(name: str, lang: str) -> str:
     """'the door' / 'الباب' / 'la porte' (capitalized for the start of a sentence)."""
     one = detector.ONE[lang][name]
@@ -231,13 +265,11 @@ def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pag
                 thing = detector.ONE[lang][wanted]
             return NOT_FOUND[lang].format(thing=thing)
         nearest = min(found, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)
-        dist = ""
-        if nearest["distance_m"] is not None:
-            dist = FOUND_DIST[lang].format(detector.meters(nearest["distance_m"]))
+        # Step 4.15: the exact side, and the distance in steps instead of metres.
+        where = TOWARDS[towards(nearest["box"])][lang]
+        dist = in_steps(nearest["distance_m"], lang)
         verb = "are" if wanted in ("stairs", "person") and lang == "en" and wanted == "stairs" else "is"
-        text = FOUND[lang].format(thing=the(wanted, lang), verb=verb,
-                                  where=WHERE_SHORT[lang][nearest["position"]], dist=dist)
-        return text
+        return FOUND[lang].format(thing=the(wanted, lang), verb=verb, where=where, dist=dist)
 
     if intent == "people":                  # step 4.14
         return people_answer([o for o in objects if o["name"] == "person"], lang)

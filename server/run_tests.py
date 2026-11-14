@@ -16,6 +16,8 @@ import urllib.request
 import uuid
 
 SERVER = "http://localhost:8000"
+RUN = str(int(time.time()))[-5:]   # a new session id every run, so nothing is remembered
+                                   # from the last run (the server keeps signs per session)
 DESK = pathlib.Path.home() / "Desktop"
 LINES = []
 PASSED = FAILED = SKIPPED = 0
@@ -60,6 +62,9 @@ def check(number, title, path, files, fields, must_have=None, must_not_have=None
     """Run one test and say whether it passed."""
     global PASSED, FAILED, SKIPPED
     say(f"\n{number}. {title}")
+
+    if "session_id" in fields:
+        fields = {**fields, "session_id": fields["session_id"] + RUN}
 
     opened = {}
     for key, pattern in files.items():
@@ -234,6 +239,42 @@ try:
     else:
         say("    PASSED")
         PASSED += 1
+except Exception as problem:
+    say(f"    FAILED - {problem}")
+    FAILED += 1
+
+# ------------------------------- 4.14 + 4.15 on a real photo full of people
+say("\n23. 4.14 + 4.15 on a real cafe photo (people, chairs, tables)")
+try:
+    import asker
+    photo = asset("cafe_people.png")
+    if photo is None:
+        say("    SKIPPED - cafe_people.png is not on the Desktop")
+        SKIPPED += 1
+    else:
+        got, answer = post("/describe", {"language": "ar", "session_id": "cafe" + RUN},
+                           {"image": photo})
+        objects = answer.get("objects", [])
+        say(f"    /describe: {answer.get('text', '')[:200]}")
+        say(f"    timing_ms: {answer.get('timing_ms')}")
+        kinds = {}
+        for o in objects:
+            kinds[o["name"]] = kinds.get(o["name"], 0) + 1
+        say(f"    YOLO found: {kinds}")
+
+        people = [o for o in objects if o["name"] == "person"]
+        for language in ("ar", "en", "fr"):
+            say(f"    4.14 [{language}]: {asker.people_answer(people, language)}")
+
+        for name in ("person", "chair", "table"):
+            here = [o for o in objects if o["name"] == name]
+            if here:
+                for language in ("ar", "en"):
+                    say(f"    4.15 {name} [{language}]: "
+                        f"{asker.answer('where', name, objects, None, None, language)}")
+        say("    PASSED" if got == 200 else f"    FAILED - status {got}")
+        PASSED += 1 if got == 200 else 0
+        FAILED += 0 if got == 200 else 1
 except Exception as problem:
     say(f"    FAILED - {problem}")
     FAILED += 1
