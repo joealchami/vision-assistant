@@ -24,6 +24,9 @@ INTENTS = {
     "people": ["how many", "anyone", "any one", "someone", "somebody", "people", "person",
                "كم", "حدا", "حد", "شخص", "اشخاص", "ناس", "اشخاصه",
                "combien", "quelqu", "personne", "personnes", "monde"],
+    "far": ["how far", "how close", "distance", "far from me",
+            "بعيد", "قريب", "بعد", "مسافه", "كم متر",
+            "loin", "distance", "près", "pres", "combien de metres", "combien de mètres"],
     "where": ["where", "وين", "اين", "أين", "فين", "où", "ou est", "ou se"],
     "safe": ["safe", "can i walk", "can i go", "walk", "clear", "danger",
              "امشي", "فيني", "فيي", "امان", "آمن", "خطر",
@@ -64,6 +67,17 @@ WHERE_SHORT = {
 FOUND = {"en": "{thing} {verb} {where}{dist}.",
          "ar": "{thing} {where}{dist}.",
          "fr": "{thing} est {where}{dist}."}
+
+# Step 4.16: following up on the question before ("and how far?", "and the chair?").
+HOW_FAR = {"en": "{thing} is about {d} meters away.",
+           "ar": "{thing} على بعد {d} متر تقريبًا.",
+           "fr": "{thing} est à environ {d} mètres."}
+NO_DISTANCE = {"en": "I can't tell how far it is.",
+               "ar": "ما قدرت عرف المسافة.",
+               "fr": "Je n'arrive pas à estimer la distance."}
+NOTHING_BEFORE = {"en": "Ask me about something first, for example: where is the door.",
+                  "ar": "اسألني عن شي أول، مثلاً: وين الباب.",
+                  "fr": "Demandez-moi d'abord quelque chose, par exemple : où est la porte."}
 
 # Step 4.15: how to reach it. "3 metres" means little without sight; steps do.
 # Left/centre/right is also too wide, so the exact side of the box is used.
@@ -160,8 +174,13 @@ def understand(question: str):
         return "safe", None
     if has_word(q, [normalize(w) for w in INTENTS["where"]]):
         return ("where", wanted) if wanted else ("describe", None)
+    # "far" before "people": "كم بعيد" (how far) also contains "كم" (how many).
+    if has_word(q, [normalize(w) for w in INTENTS["far"]]):
+        return "far", wanted                    # step 4.16: "and how far?"
     if has_word(q, [normalize(w) for w in INTENTS["people"]]):
         return "people", None                   # step 4.14
+    if wanted and len(q.split()) <= 3:
+        return "where", wanted                  # step 4.16: just a name, "and the chair?"
     if has_word(q, [normalize(w) for w in INTENTS["describe"]]) or wanted:
         return "describe", None
     return None, None
@@ -270,6 +289,19 @@ def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pag
         dist = in_steps(nearest["distance_m"], lang)
         verb = "are" if wanted in ("stairs", "person") and lang == "en" and wanted == "stairs" else "is"
         return FOUND[lang].format(thing=the(wanted, lang), verb=verb, where=where, dist=dist)
+
+    if intent == "far":                     # step 4.16
+        if not wanted:
+            return NOTHING_BEFORE[lang]
+        found = [o for o in objects if o["name"] == wanted]
+        if not found:
+            thing = detector.NAMES["fr"][wanted][0] if lang == "fr" else detector.ONE[lang][wanted]
+            return NOT_FOUND[lang].format(thing=thing)
+        nearest = min(found, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)
+        if nearest["distance_m"] is None:
+            return NO_DISTANCE[lang]
+        return HOW_FAR[lang].format(thing=the(wanted, lang),
+                                    d=detector.meters(nearest["distance_m"]))
 
     if intent == "people":                  # step 4.14
         return people_answer([o for o in objects if o["name"] == "person"], lang)

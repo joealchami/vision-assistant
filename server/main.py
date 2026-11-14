@@ -42,6 +42,7 @@ READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…",
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
 last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read, when)
+last_asked_of_session: dict[str, str] = {}       # session_id -> the object asked about (4.16)
 last_page_of_session: dict[str, str] = {}        # session_id -> text read from a paper (4.13)
 page_not_said_yet: set[str] = set()              # sessions with a paper read but not spoken yet
 reading_page: set[str] = set()                   # sessions whose paper is being read right now
@@ -339,6 +340,11 @@ async def ask(
                 "reason": "no_speech", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
 
     intent, wanted = asker.understand(question)
+    # Step 4.16: "and how far?" has no object in it, so use the one asked about before.
+    if wanted:
+        last_asked_of_session[session_id] = wanted
+    elif intent in ("where", "far"):
+        wanted = last_asked_of_session.get(session_id)
     if intent is None:
         return {"question": question, "text": asker.NOT_UNDERSTOOD[language], "understood": False,
                 "reason": "not_understood", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
