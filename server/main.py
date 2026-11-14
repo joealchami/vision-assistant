@@ -24,6 +24,7 @@ from PIL import Image, UnidentifiedImageError
 import asker
 import depth
 import detector
+import light
 import listener
 import quality
 import reader
@@ -223,6 +224,7 @@ async def describe(
 
     depth.add_distances(objects, dmap)
     detector.update_hazards(objects)
+    light.add_colours(photo, objects)      # step 4.12: is the traffic light red or green?
     front = depth.closest_in_front(dmap)
 
     # 3) Signs, in the background: never makes /describe wait.
@@ -252,6 +254,10 @@ async def describe(
     last_scene_of_session[session_id] = signature
 
     text = detector.build_text(objects, language)
+    for o in objects:                      # step 4.12: say the colour of the light
+        if o["name"] == "traffic light" and o.get("color"):
+            text += " " + light.says(o["color"], language)
+            break
     if extra:
         text += " " + extra
 
@@ -313,6 +319,7 @@ async def ask(
     dmap = await run_in_threadpool(depth.depth_map, photo)
     depth.add_distances(objects, dmap)
     detector.update_hazards(objects)
+    light.add_colours(photo, objects)      # step 4.12
     alert = detector.build_alert(objects, language, depth.closest_in_front(dmap))
     sign_text = None
     remembered = None          # 4.8: (text, seconds ago) when the sign is not in the photo any more
