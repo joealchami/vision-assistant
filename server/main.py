@@ -25,6 +25,7 @@ import asker
 import depth
 import detector
 import listener
+import quality
 import reader
 
 app = FastAPI(title="Vision Assistant server", version="1")
@@ -185,10 +186,27 @@ async def describe(
     check_language(language)
     photo = open_photo(await image.read())
 
+    # 0) Is the photo usable at all? The user cannot see a finger on the lens (step 4.11).
+    problem = await run_in_threadpool(quality.check, photo)
+    if problem:
+        last_scene_of_session[session_id] = []
+        total_ms = elapsed_ms(start)
+        print(f"/describe ({trigger})  photo: {problem} · total {total_ms} ms")
+        return {"text": quality.ADVICE[problem][language], "scene_changed": True, "alert": None,
+                "objects": [], "timing_ms": {"yolo": 0, "depth": 0, "total": total_ms}}
+
     # 1) YOLO: what + where
     yolo_start = time.perf_counter()
     objects = await run_in_threadpool(detector.detect, photo)
     yolo_ms = elapsed_ms(yolo_start)
+
+    # 1b) Nothing found: say "hold the phone still" only if the photo really is blurry (4.11).
+    if not objects and await run_in_threadpool(quality.looks_blurry, photo):
+        last_scene_of_session[session_id] = []
+        total_ms = elapsed_ms(start)
+        print(f"/describe ({trigger})  yolo {yolo_ms} ms · photo: blurry · total {total_ms} ms")
+        return {"text": quality.ADVICE["blurry"][language], "scene_changed": True, "alert": None,
+                "objects": [], "timing_ms": {"yolo": yolo_ms, "depth": 0, "total": total_ms}}
 
     # 2) Depth: how far. Reused if nothing moved since the last photo (safe: a box that
     #    grows means the user walks closer, so depth runs again).
@@ -263,6 +281,14 @@ async def ask(
     sound = await audio.read()
     if not sound:
         raise error(400, "bad_audio", "The recording is empty.")
+
+    # 0) A dark or covered camera: answer before spending 3 seconds on Whisper (step 4.11).
+    problem = await run_in_threadpool(quality.check, photo)
+    if problem:
+        total_ms = elapsed_ms(start)
+        print(f"/ask  photo: {problem} · total {total_ms} ms")
+        return {"question": "", "text": quality.ADVICE[problem][language], "understood": False,
+                "reason": "bad_photo", "timing_ms": {"whisper": 0, "total": total_ms}}
 
     # 1) Whisper: voice -> text (the app's language is a hint: much better for Arabic)
     whisper_start = time.perf_counter()
