@@ -37,3 +37,6 @@ web/firebase.json
 server/last_sign.txt
 
 server/last_question.txt
+
+# Output of server/run_tests.py
+server/test_results.txt
