@@ -10,7 +10,8 @@ for cars, not for people, so the decision stays with the user.
 import numpy as np
 from PIL import Image
 
-INSIDE = 0.15      # look a little inside the box, to skip the dark housing and the pole
+INSIDE_X = 0.15    # the dark housing is on the LEFT and RIGHT of the lamps: skip it
+INSIDE_Y = 0.05    # but barely from the top and bottom, where the red and green lamps are
 SATURATION = 140   # a lit lamp is a strong colour (0-255), not grey metal or a wall
 BRIGHTNESS = 200   # ... and really bright
 MIN_LIT = 0.005    # the lamp must fill at least this much of the box (0.5%)
@@ -44,7 +45,7 @@ def colour_of(image, box):
     'green', or None when no lamp is clearly lit."""
     width, height = image.size
     left, top, right, bottom = box
-    dx, dy = (right - left) * INSIDE, (bottom - top) * INSIDE
+    dx, dy = (right - left) * INSIDE_X, (bottom - top) * INSIDE_Y
     part = image.convert("RGB").crop((
         int((left + dx) * width), int((top + dy) * height),
         int((right - dx) * width), int((bottom - dy) * height)))

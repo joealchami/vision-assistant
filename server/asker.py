@@ -21,6 +21,9 @@ INTENTS = {
              "ورقه", "ورقة", "ورق", "وراق", "منيو", "لائحه", "كتاب", "رساله", "بطاقه",
              "فاتوره", "صفحه", "بطاقت", "كرت",
              "papier", "page", "menu", "carte", "lettre", "livre", "étiquette", "etiquette", "reçu"],
+    "people": ["how many", "anyone", "any one", "someone", "somebody", "people", "person",
+               "كم", "حدا", "حد", "شخص", "اشخاص", "ناس", "اشخاصه",
+               "combien", "quelqu", "personne", "personnes", "monde"],
     "where": ["where", "وين", "اين", "أين", "فين", "où", "ou est", "ou se"],
     "safe": ["safe", "can i walk", "can i go", "walk", "clear", "danger",
              "امشي", "فيني", "فيي", "امان", "آمن", "خطر",
@@ -87,6 +90,19 @@ NOTHING_TO_READ = {
     "fr": "Je n'arrive à rien lire. Tenez le papier à plat, à environ 30 centimètres.",
 }
 
+# Step 4.14: who is around. "person" is one of our 18 classes, so YOLO already finds them.
+NOBODY = {"en": "There is nobody in front of you.",
+          "ar": "ما في حدا قدّامك.",
+          "fr": "Il n'y a personne devant vous."}
+ONE_PERSON = {"en": "There is one person {where}{dist}.",
+              "ar": "في شخص {where}{dist}.",
+              "fr": "Il y a une personne {where}{dist}."}
+SOME_PEOPLE = {"en": "There are {count} people: {where}.",
+               "ar": "في {count}: {where}.",
+               "fr": "Il y a {count} personnes : {where}."}
+HOW_MANY_AR = {1: "واحد", 2: "شخصين"}   # Arabic says "one" and "two people" in one word
+GROUP = {"en": "{n} {where}", "ar": "{n} {where}", "fr": "{n} {where}"}
+
 CLEAR = {"en": "The way in front of you looks clear.",
          "ar": "الطريق قدّامك بيبيّن فاضي.",
          "fr": "Le chemin devant vous semble libre."}
@@ -127,6 +143,8 @@ def understand(question: str):
         return "safe", None
     if has_word(q, [normalize(w) for w in INTENTS["where"]]):
         return ("where", wanted) if wanted else ("describe", None)
+    if has_word(q, [normalize(w) for w in INTENTS["people"]]):
+        return "people", None                   # step 4.14
     if has_word(q, [normalize(w) for w in INTENTS["describe"]]) or wanted:
         return "describe", None
     return None, None
@@ -155,6 +173,36 @@ def ago(seconds: float, lang: str) -> str:
     if minutes == 1:
         return AGO_ONE[lang]
     return AGO_MIN[lang].format(minutes)
+
+
+def count_people(number, lang):
+    """1 -> "one person" / "شخص"; 2 -> "شخصين"; 5 -> "5 people" / "5 أشخاص"."""
+    if lang == "ar":
+        return HOW_MANY_AR.get(number) or f"{number} أشخاص"
+    return str(number)
+
+
+def people_answer(people, lang):
+    """How many people, and where they are."""
+    if not people:
+        return NOBODY[lang]
+
+    if len(people) == 1:
+        one = people[0]
+        dist = ""
+        if one["distance_m"] is not None:
+            dist = FOUND_DIST[lang].format(detector.meters(one["distance_m"]))
+        return ONE_PERSON[lang].format(where=WHERE_SHORT[lang][one["position"]], dist=dist)
+
+    # Several: group them by left / center / right, nearest side first.
+    groups = []
+    for place in ("center", "left", "right"):
+        here = [o for o in people if o["position"] == place]
+        if here:
+            groups.append(GROUP[lang].format(n=count_people(len(here), lang),
+                                             where=WHERE_SHORT[lang][place]))
+    return SOME_PEOPLE[lang].format(count=count_people(len(people), lang),
+                                    where=detector.AND[lang].join(groups))
 
 
 def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, page_text=None):
@@ -190,6 +238,9 @@ def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pag
         text = FOUND[lang].format(thing=the(wanted, lang), verb=verb,
                                   where=WHERE_SHORT[lang][nearest["position"]], dist=dist)
         return text
+
+    if intent == "people":                  # step 4.14
+        return people_answer([o for o in objects if o["name"] == "person"], lang)
 
     if intent == "safe":
         return alert["text"] if alert else CLEAR[lang]
