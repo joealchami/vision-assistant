@@ -13,8 +13,14 @@ import detector
 # Words that tell us what kind of question it is (all lowercase, Arabic without "ال" and diacritics)
 INTENTS = {
     "sign": ["say", "says", "written", "write", "read", "sign", "text",
-             "مكتوب", "مكتوبه", "اقرا", "اقرأ", "قرا", "لافته", "يافطه", "لوحه", "كتابه",
+             "مكتوب", "مكتوبه", "اقرا", "اقرأ", "قرا",
+             "اكرا", "اكرأ", "كرا",                      # Whisper often hears ق as ك
+             "لافته", "يافطه", "لوحه", "كتابه",
              "écrit", "ecrit", "lire", "lis", "panneau", "affiche"],
+    "read": ["paper", "page", "menu", "label", "letter", "book", "card", "receipt", "sheet",
+             "ورقه", "ورقة", "ورق", "وراق", "منيو", "لائحه", "كتاب", "رساله", "بطاقه",
+             "فاتوره", "صفحه", "بطاقت", "كرت",
+             "papier", "page", "menu", "carte", "lettre", "livre", "étiquette", "etiquette", "reçu"],
     "where": ["where", "وين", "اين", "أين", "فين", "où", "ou est", "ou se"],
     "safe": ["safe", "can i walk", "can i go", "walk", "clear", "danger",
              "امشي", "فيني", "فيي", "امان", "آمن", "خطر",
@@ -73,6 +79,14 @@ LAST_SIGN = {"en": "I don't see a sign right now. The last sign I read, {ago}, s
 AGO_NOW = {"en": "just now", "ar": "من شوي", "fr": "à l'instant"}
 AGO_MIN = {"en": "{} minutes ago", "ar": "من {} دقايق", "fr": "il y a {} minutes"}
 AGO_ONE = {"en": "a minute ago", "ar": "من دقيقة", "fr": "il y a une minute"}
+# Step 4.13: reading a paper, a menu or a label the user is holding.
+TEXT_SAYS = {"en": "It says: {}.", "ar": "مكتوب: {}.", "fr": "C'est écrit : {}."}
+NOTHING_TO_READ = {
+    "en": "I can't read anything. Hold the paper flat, about 30 centimetres away.",
+    "ar": "ما قدرت اقرا شي. ثبّت الورقة قدّامك، على بعد حوالي 30 سنتم.",
+    "fr": "Je n'arrive à rien lire. Tenez le papier à plat, à environ 30 centimètres.",
+}
+
 CLEAR = {"en": "The way in front of you looks clear.",
          "ar": "الطريق قدّامك بيبيّن فاضي.",
          "fr": "Le chemin devant vous semble libre."}
@@ -104,12 +118,15 @@ def understand(question: str):
     q = f" {normalize(question)} "
     wanted = next((name for name, words in OBJECT_WORDS.items()
                    if has_word(q, [normalize(w) for w in words])), None)
+    if has_word(q, [normalize(w) for w in INTENTS["read"]]):
+        return "read", None                 # a paper, a menu, a label: read the whole photo
     if has_word(q, [normalize(w) for w in INTENTS["sign"]]):
         return "sign", None
-    if has_word(q, [normalize(w) for w in INTENTS["where"]]):
-        return ("where", wanted) if wanted else ("describe", None)
+    # "safe" first: "فيني امشي" (can I walk) contains "فين" (where), and it is a safe question.
     if has_word(q, [normalize(w) for w in INTENTS["safe"]]):
         return "safe", None
+    if has_word(q, [normalize(w) for w in INTENTS["where"]]):
+        return ("where", wanted) if wanted else ("describe", None)
     if has_word(q, [normalize(w) for w in INTENTS["describe"]]) or wanted:
         return "describe", None
     return None, None
@@ -140,10 +157,13 @@ def ago(seconds: float, lang: str) -> str:
     return AGO_MIN[lang].format(minutes)
 
 
-def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None):
+def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, page_text=None):
     """Build the spoken answer from what YOLO, depth and OCR saw.
     remembered: (text, seconds ago) of the last sign read, when no sign is in the photo (4.8)."""
     lang = lang if lang in NOT_UNDERSTOOD else "en"
+
+    if intent == "read":                    # step 4.13
+        return TEXT_SAYS[lang].format(page_text) if page_text else NOTHING_TO_READ[lang]
 
     if intent == "sign":
         signs = [o for o in objects if o["name"] == "sign"]

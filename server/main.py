@@ -42,6 +42,9 @@ READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…",
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
 last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read, when)
+last_page_of_session: dict[str, str] = {}        # session_id -> text read from a paper (4.13)
+page_not_said_yet: set[str] = set()              # sessions with a paper read but not spoken yet
+reading_page: set[str] = set()                   # sessions whose paper is being read right now
 reading_now: set[str] = set()                    # sessions whose sign is being read right now
 not_said_yet: set[str] = set()                   # sessions with a sign read but not spoken yet
 background_tasks: set = set()                    # keeps the background readings alive
@@ -161,6 +164,30 @@ async def read_in_background(session_id: str, photo, signs: list):
         reading_now.discard(session_id)
 
 
+READING_PAGE = {"en": "Reading the paper…", "ar": "عم إقرا الورقة…",
+                "fr": "Je lis le papier…"}
+
+
+async def read_page_in_background(session_id: str, photo):
+    """Step 4.13: reading a whole page takes 7-10 s, far over the 8 s limit of /ask.
+    So /ask answers at once with "Reading the paper…" and the next photo says the text,
+    exactly like a sign."""
+    try:
+        text = await run_in_threadpool(reader.read_text, photo)
+        if text:
+            last_page_of_session[session_id] = text
+            page_not_said_yet.add(session_id)
+    finally:
+        reading_page.discard(session_id)
+
+
+def start_reading_page(session_id: str, photo):
+    reading_page.add(session_id)
+    task = asyncio.create_task(read_page_in_background(session_id, photo))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+
+
 def start_reading(session_id: str, photo, signs: list):
     reading_now.add(session_id)
     task = asyncio.create_task(read_in_background(session_id, photo, signs))
@@ -254,6 +281,9 @@ async def describe(
     last_scene_of_session[session_id] = signature
 
     text = detector.build_text(objects, language)
+    if session_id in page_not_said_yet:    # step 4.13: the paper is ready, say it once
+        page_not_said_yet.discard(session_id)
+        text += " " + asker.TEXT_SAYS[language].format(last_page_of_session[session_id])
     for o in objects:                      # step 4.12: say the colour of the light
         if o["name"] == "traffic light" and o.get("color"):
             text += " " + light.says(o["color"], language)
@@ -312,6 +342,17 @@ async def ask(
     if intent is None:
         return {"question": question, "text": asker.NOT_UNDERSTOOD[language], "understood": False,
                 "reason": "not_understood", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
+
+    # Step 4.13: "read this paper". No YOLO, no depth: just read the whole photo,
+    # which also keeps the answer under the 8 second limit of the contract.
+    if intent == "read":
+        if session_id not in reading_page:
+            start_reading_page(session_id, photo)
+        total_ms = elapsed_ms(start)
+        print(f"/ask  \"{question}\" -> read · whisper {whisper_ms} ms · "
+              f"reading in the background · total {total_ms} ms")
+        return {"question": question, "text": READING_PAGE[language], "understood": True,
+                "reason": None, "timing_ms": {"whisper": whisper_ms, "total": total_ms}}
 
     # 2) The same AI as /describe: what, where, how far (and the sign only if asked)
     vision_start = time.perf_counter()
