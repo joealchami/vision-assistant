@@ -213,7 +213,7 @@ class _LoginPageState extends State<LoginPage> {
                 ],
                 const SizedBox(height: 18),
                 Text(
-                  "Family member? Open the invite link sent to your email to view a user's sessions.",
+                  'Family member? Sign in with the email you were invited with. Your invite appears right after.',
                   style: AppText.wSmall.copyWith(color: AppColors.muted, height: 1.5),
                 ),
               ],

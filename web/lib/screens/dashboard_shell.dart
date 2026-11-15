@@ -16,8 +16,24 @@ enum DashboardPage { overview, sessions, settings }
 
 /// Web design "Main": the navy side menu on the left, the page on the right.
 /// On a narrow window the menu moves into a drawer (the ☰ button).
+///
+/// [viewUid] is the account shown: your own, or (step 6.5b) a family member's,
+/// in which case it is read-only and the Settings page is hidden.
 class DashboardShell extends StatefulWidget {
-  const DashboardShell({super.key});
+  const DashboardShell({
+    super.key,
+    required this.viewUid,
+    required this.isOwner,
+    required this.fallbackName,
+    this.onSwitch,
+    this.onVerify,
+  });
+
+  final String viewUid;
+  final bool isOwner;
+  final String fallbackName; // used if the profile has no name
+  final VoidCallback? onSwitch; // "Switch account" (null = only one account)
+  final VoidCallback? onVerify; // "Verify your email" (null = already verified)
 
   @override
   State<DashboardShell> createState() => _DashboardShellState();
@@ -26,9 +42,8 @@ class DashboardShell extends StatefulWidget {
 class _DashboardShellState extends State<DashboardShell> {
   DashboardPage _page = DashboardPage.overview;
 
-  /// For now the dashboard shows the signed-in user's own account.
-  /// (Step 6.5: a family member will view someone else's account.)
-  String get _uid => WebAuth.currentUser!.uid;
+  /// The account shown (your own, or the one you view as family).
+  String get _uid => widget.viewUid;
 
   /// Opened once: Firestore then sends every change by itself.
   late final Stream<List<SessionInfo>> _sessions = DashboardData.sessionsOf(_uid);
@@ -36,11 +51,10 @@ class _DashboardShellState extends State<DashboardShell> {
 
   /// The name to show: the one saved in Settings (profile "name"),
   /// else the Google name, else the email.
-  static String _nameFrom(Map<String, dynamic>? profile) {
+  String _nameFrom(Map<String, dynamic>? profile) {
     final saved = (profile?['name'] as String?)?.trim();
     if (saved != null && saved.isNotEmpty) return saved;
-    final user = WebAuth.currentUser;
-    return user?.displayName ?? user?.email ?? 'The user';
+    return widget.fallbackName;
   }
 
   /// "Live now" depends on the clock (no sign of life for 60 s = not live),
@@ -87,12 +101,20 @@ class _DashboardShellState extends State<DashboardShell> {
               sessions: sessions,
               loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
             ),
-          DashboardPage.settings => SettingsPage(uid: _uid),
+          // Family never reaches Settings (the menu hides it), but just in case:
+          DashboardPage.settings => widget.isOwner ? SettingsPage(uid: _uid) : const SizedBox.shrink(),
         };
 
         return LayoutBuilder(builder: (context, box) {
           final wide = box.maxWidth >= 900;
-          final menu = _Menu(name: name, selected: _page, liveNow: liveNow, onSelect: (p) {
+          final menu = _Menu(
+              name: name,
+              isOwner: widget.isOwner,
+              onSwitch: widget.onSwitch,
+              onVerify: widget.onVerify,
+              selected: _page,
+              liveNow: liveNow,
+              onSelect: (p) {
             _go(p);
             if (!wide) Navigator.of(context).maybePop(); // close the drawer
           });
@@ -121,9 +143,20 @@ class _DashboardShellState extends State<DashboardShell> {
 }
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.name, required this.selected, required this.liveNow, required this.onSelect});
+  const _Menu({
+    required this.name,
+    required this.isOwner,
+    required this.onSwitch,
+    required this.onVerify,
+    required this.selected,
+    required this.liveNow,
+    required this.onSelect,
+  });
 
   final String name; // shown in "Viewing account"
+  final bool isOwner;
+  final VoidCallback? onSwitch;
+  final VoidCallback? onVerify;
   final DashboardPage selected;
   final bool liveNow;
   final ValueChanged<DashboardPage> onSelect;
@@ -162,7 +195,7 @@ class _Menu extends StatelessWidget {
             _item(DashboardPage.overview, 'Overview', Icons.home_outlined),
             if (liveNow) _liveItem(),
             _item(DashboardPage.sessions, 'Sessions', AppIcons.sessions),
-            _item(DashboardPage.settings, 'Settings', AppIcons.settings),
+            if (isOwner) _item(DashboardPage.settings, 'Settings', AppIcons.settings),
             const Spacer(),
             Container(
               padding: const EdgeInsets.all(12),
@@ -176,10 +209,23 @@ class _Menu extends StatelessWidget {
                     style: AppText.wBody.copyWith(color: AppColors.white, fontWeight: FontWeight.w700),
                     overflow: TextOverflow.ellipsis,
                   ),
-                  Text('You are the owner', style: AppText.wSmall.copyWith(color: AppColors.border, fontSize: 13)),
+                  Text(isOwner ? 'You are the owner' : 'You are family (view only)',
+                      style: AppText.wSmall.copyWith(color: AppColors.border, fontSize: 13)),
+                  if (onSwitch != null)
+                    TextButton(
+                      onPressed: onSwitch,
+                      style: TextButton.styleFrom(foregroundColor: AppColors.white, padding: EdgeInsets.zero),
+                      child: Text('Switch account', style: AppText.wSmall.copyWith(fontWeight: FontWeight.w700)),
+                    ),
                 ],
               ),
             ),
+            if (onVerify != null)
+              TextButton(
+                onPressed: onVerify,
+                style: TextButton.styleFrom(foregroundColor: AppColors.sun, alignment: Alignment.centerLeft),
+                child: Text('Invited by family? Verify your email', style: AppText.wSmall.copyWith(fontSize: 14)),
+              ),
             const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerLeft,

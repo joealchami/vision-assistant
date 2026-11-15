@@ -3,7 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import 'firebase_options.dart';
-import 'screens/dashboard_shell.dart';
+import 'screens/account_gate.dart';
 import 'screens/login_page.dart';
 import 'services/web_auth.dart';
 import 'theme/app_colors.dart';
@@ -37,7 +37,8 @@ class DashboardApp extends StatelessWidget {
           final user = snapshot.data;
           if (user == null) return const LoginPage();
           // A new key per account: signing in with another account starts fresh.
-          return DashboardShell(key: ValueKey(user.uid));
+          // The gate shows invites and lets family choose whose account to view (step 6.5b).
+          return AccountGate(key: ValueKey(user.uid));
         },
       ),
     );
