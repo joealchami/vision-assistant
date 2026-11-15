@@ -125,6 +125,17 @@ class DashboardData {
   static Stream<Map<String, dynamic>?> profileOf(String uid) =>
       profile(uid).snapshots().map((doc) => doc.data());
 
+  /// Live watching (step 6.5c): "I am watching this session".
+  /// `since` changes every time, so the phone can announce it again.
+  static Future<void> startWatching({required String ownerUid, required String sessionId, required String myUid, required String myName}) =>
+      profile(ownerUid).collection('sessions').doc(sessionId).collection('watchers').doc(myUid).set({
+        'name': myName,
+        'since': FieldValue.serverTimestamp(),
+      });
+
+  static Future<void> stopWatching({required String ownerUid, required String sessionId, required String myUid}) =>
+      profile(ownerUid).collection('sessions').doc(sessionId).collection('watchers').doc(myUid).delete();
+
   /// All sessions, newest first (the 500 most recent are more than enough here).
   static Stream<List<SessionInfo>> sessionsOf(String uid) => profile(uid)
       .collection('sessions')

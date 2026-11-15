@@ -7,12 +7,13 @@ import '../services/web_auth.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_text.dart';
+import 'live_page.dart';
 import 'overview_page.dart';
 import 'sessions_page.dart';
 import 'settings_page.dart';
 
 /// The pages of the side menu.
-enum DashboardPage { overview, sessions, settings }
+enum DashboardPage { overview, live, sessions, settings }
 
 /// Web design "Main": the navy side menu on the left, the page on the right.
 /// On a narrow window the menu moves into a drawer (the ☰ button).
@@ -96,6 +97,14 @@ class _DashboardShellState extends State<DashboardShell> {
               loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
               error: sessionsSnap.error,
               onOpenSessions: () => _go(DashboardPage.sessions),
+              onWatchLive: () => _go(DashboardPage.live),
+            ),
+          DashboardPage.live => LivePage(
+              ownerUid: _uid,
+              ownerName: name,
+              isOwner: widget.isOwner,
+              live: sessions.where((s) => s.isLiveNow).firstOrNull,
+              allowed: (profileSnap.data?['settings'] as Map<String, dynamic>?)?['letFamilyWatch'] != false,
             ),
           DashboardPage.sessions => SessionsPage(
               sessions: sessions,
@@ -193,7 +202,7 @@ class _Menu extends StatelessWidget {
               ),
             ),
             _item(DashboardPage.overview, 'Overview', Icons.home_outlined),
-            if (liveNow) _liveItem(),
+            if (liveNow || selected == DashboardPage.live) _liveItem(),
             _item(DashboardPage.sessions, 'Sessions', AppIcons.sessions),
             if (isOwner) _item(DashboardPage.settings, 'Settings', AppIcons.settings),
             const Spacer(),
@@ -279,15 +288,22 @@ class _Menu extends StatelessWidget {
     );
   }
 
-  /// "Live now" only shows while the phone is in use. Watching comes in step 6.5.
+  /// "Live now" shows while the phone is in use; it opens the Live page (step 6.5c).
   Widget _liveItem() {
+    final isSelected = selected == DashboardPage.live;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Container(
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => onSelect(DashboardPage.live),
+        child: Container(
         height: 46,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: const Color(0xFF2A2340),
+          color: isSelected ? AppColors.red : const Color(0xFF2A2340),
           border: Border.all(color: AppColors.red),
           borderRadius: BorderRadius.circular(12),
         ),
@@ -309,6 +325,8 @@ class _Menu extends StatelessWidget {
             ),
           ],
         ),
+      ),
+      ),
       ),
     );
   }

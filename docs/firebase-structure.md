@@ -1,4 +1,4 @@
-# Firebase structure (version 1.2)
+# Firebase structure (version 1.3)
 
 ## Firestore
 
@@ -15,6 +15,9 @@ users/{uid}/sessions/{sessionId}
     lastAt          updated at least every 30 s while live (heartbeat)
     lastText        the last sentence spoken (for "Watch live" on the web)
     counts: { descriptions, questions, alerts }
+
+users/{uid}/sessions/{sessionId}/watchers/{memberUid}   (step 6.5c)
+    name, since     a family member watching this session live (deleted when they leave)
 
 users/{uid}/sessions/{sessionId}/events/{eventId}
     type: "description" | "question" | "alert"
@@ -64,6 +67,8 @@ Spoken audio is not stored. The dashboard replays any answer from its `text` wit
 
 Security rules: `docs/firestore.rules`.
 - v1 (step 5.5): a user reads and writes only their own `users/{uid}` and everything inside it.
+- v2.1 (step 6.5c): a family member may add themselves to `watchers` of a session, only if the owner's
+  `settings.letFamilyWatch` is not false.
 - v2 (step 6.5): a family member with an `access/{ownerUid}_{memberUid}` document can **read** the owner's
   profile and sessions, never write. Accepting needs an invite for the member's own **verified** email.
 - Next (step 5.6): the server writes events with the Admin SDK (it is not limited by these rules).

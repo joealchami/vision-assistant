@@ -17,6 +17,7 @@ class OverviewPage extends StatefulWidget {
     required this.loading,
     required this.error,
     required this.onOpenSessions,
+    required this.onWatchLive,
   });
 
   final String uid;
@@ -25,6 +26,7 @@ class OverviewPage extends StatefulWidget {
   final bool loading;
   final Object? error;
   final VoidCallback onOpenSessions;
+  final VoidCallback onWatchLive; // opens the Live page (step 6.5c)
 
   @override
   State<OverviewPage> createState() => _OverviewPageState();
@@ -156,10 +158,7 @@ class _OverviewPageState extends State<OverviewPage> {
                 ],
               ),
             ),
-            Tooltip(
-              message: 'Watching live comes in step 6.5',
-              child: _tealButton('Watch live', null, height: 52),
-            ),
+            _tealButton('Watch live', widget.onWatchLive, height: 52),
           ],
         ),
       ),
