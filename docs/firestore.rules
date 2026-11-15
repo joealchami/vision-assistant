@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Vision Assistant - Firestore security rules, version 2.1 (step 6.5: family access + live watching).
+// Vision Assistant - Firestore security rules, version 2.2 (step 6.5: family access + live watching + live picture).
 // Copy this whole file into Firebase console -> Firestore -> Rules -> Publish.
 //
 // Who can do what:
@@ -31,6 +31,12 @@ service cloud.firestore {
       return request.auth.token.get('email_verified', false) == true;
     }
 
+    // Does the owner {uid} allow family to watch live? (Settings, true if never set)
+    function watchAllowed(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data
+               .get('settings', {}).get('letFamilyWatch', true) == true;
+    }
+
     // Has this person accepted an invite from the owner {uid}?
     function isFamily(uid) {
       return signedIn()
@@ -42,10 +48,22 @@ service cloud.firestore {
       allow read, write: if isOwner(uid);
       allow read: if isFamily(uid);
 
-      // Sessions, events and anything else inside the profile.
+      // The owner: everything inside the profile.
       match /{document=**} {
         allow read, write: if isOwner(uid);
+      }
+
+      // Family: read sessions and their events (not the live picture, see below).
+      match /sessions/{sessionId} {
         allow read: if isFamily(uid);
+      }
+      match /sessions/{sessionId}/events/{eventId} {
+        allow read: if isFamily(uid);
+      }
+
+      // The live picture (step 6.5d): family only while the owner allows watching.
+      match /sessions/{sessionId}/live/{docId} {
+        allow read: if isFamily(uid) && watchAllowed(uid);
       }
 
       // Live watching (step 6.5c): a family member says "I am watching" on a session.
@@ -54,8 +72,7 @@ service cloud.firestore {
       match /sessions/{sessionId}/watchers/{memberUid} {
         allow create, update: if isFamily(uid)
           && request.auth.uid == memberUid
-          && get(/databases/$(database)/documents/users/$(uid)).data
-               .get('settings', {}).get('letFamilyWatch', true) == true;
+          && watchAllowed(uid);
         allow delete: if signedIn() && request.auth.uid == memberUid;
       }
     }

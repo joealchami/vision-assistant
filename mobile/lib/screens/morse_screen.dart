@@ -34,6 +34,7 @@ class _MorseScreenState extends State<MorseScreen> {
     'NONE': 'You tapped and nothing was found',
     'CLEAR': 'The danger is gone',
     'BLUR': 'The photo was too blurry',
+    'WATCH': 'Someone from your family started watching live',
   };
 
   @override

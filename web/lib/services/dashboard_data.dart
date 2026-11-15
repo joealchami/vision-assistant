@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// One camera session saved by the phone: users/{uid}/sessions/{id}
@@ -75,6 +77,39 @@ class SessionInfo {
   }
 }
 
+/// What the phone sent for live watching (step 6.5d): sessions/{id}/live/now.
+/// Only exists while someone is watching. Replaced after each description.
+class LiveFrame {
+  const LiveFrame({required this.image, required this.width, required this.height, required this.at,
+      required this.text, required this.alertLevel, required this.alertText, required this.objects});
+
+  final Uint8List? image; // small JPEG, 480 px
+  final int width; // picture size in pixels (0 = unknown)
+  final int height;
+  final DateTime? at;
+  final String? text; // null = the AI has not answered for this picture yet
+  final String? alertLevel; // "stop" | "careful" | null
+  final String? alertText;
+  final List<Map<String, dynamic>> objects; // name, position, distance_m, box [l, t, r, b], hazard
+
+  static LiveFrame? fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data();
+    if (d == null) return null;
+    final alert = d['alert'] as Map<String, dynamic>?;
+    final at = d['at'];
+    return LiveFrame(
+      image: (d['image'] as Blob?)?.bytes,
+      width: (d['width'] as num?)?.toInt() ?? 0,
+      height: (d['height'] as num?)?.toInt() ?? 0,
+      at: at is Timestamp ? at.toDate() : null,
+      text: d['text'] as String?,
+      alertLevel: alert?['level'] as String?,
+      alertText: alert?['text'] as String?,
+      objects: [for (final o in (d['objects'] as List? ?? const [])) Map<String, dynamic>.from(o as Map)],
+    );
+  }
+}
+
 /// The date ranges of the Overview page.
 enum DateRange {
   week('Last 7 days', 7),
@@ -135,6 +170,15 @@ class DashboardData {
 
   static Future<void> stopWatching({required String ownerUid, required String sessionId, required String myUid}) =>
       profile(ownerUid).collection('sessions').doc(sessionId).collection('watchers').doc(myUid).delete();
+
+  /// The live picture + sentence + alert of a session (step 6.5d).
+  static Stream<LiveFrame?> liveFrameOf(String ownerUid, String sessionId) => profile(ownerUid)
+      .collection('sessions')
+      .doc(sessionId)
+      .collection('live')
+      .doc('now')
+      .snapshots()
+      .map(LiveFrame.fromDoc);
 
   /// All sessions, newest first (the 500 most recent are more than enough here).
   static Stream<List<SessionInfo>> sessionsOf(String uid) => profile(uid)

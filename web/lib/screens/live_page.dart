@@ -11,8 +11,10 @@ import '../widgets/format.dart';
 /// What the phone said appears here within a few seconds (Firestore sends every
 /// change of the session by itself). There is no video: photos are never stored.
 ///
-/// A family member watching is written in sessions/{id}/watchers/{uid}, so the
-/// phone can say who started watching (step 6.5d). It is removed when they leave.
+/// Opening this page writes sessions/{id}/watchers/{uid} (removed when leaving).
+/// Then the phone (step 6.5d) says who started watching (family only) and sends
+/// a small picture after each description, with the alert and the objects.
+/// Nobody watching = no picture is sent or kept.
 class LivePage extends StatefulWidget {
   const LivePage({
     super.key,
@@ -46,7 +48,21 @@ class _LivePageState extends State<LivePage> {
   /// The session we told Firestore we are watching (null = none).
   String? _watchingSession;
 
-  bool get _mayWatch => !widget.isOwner && widget.allowed;
+  /// The live picture of the session being watched.
+  Stream<LiveFrame?>? _frames;
+  String? _framesSession;
+
+  /// The owner may always watch their own phone; family only if allowed.
+  bool get _mayWatch => widget.isOwner || widget.allowed;
+
+  Stream<LiveFrame?>? _framesFor(SessionInfo? live) {
+    if (live == null || !_mayWatch) return null;
+    if (_framesSession != live.id) {
+      _framesSession = live.id;
+      _frames = DashboardData.liveFrameOf(widget.ownerUid, live.id);
+    }
+    return _frames;
+  }
 
   @override
   void initState() {
@@ -121,6 +137,8 @@ class _LivePageState extends State<LivePage> {
           _note('${widget.isOwner ? 'Your phone is' : '${widget.ownerName} is'} not using the camera right now. '
               'This page updates by itself as soon as the camera opens.')
         else ...[
+          _picture(live),
+          const SizedBox(height: 24),
           _nowCard(live),
           const SizedBox(height: 24),
           _history(),
@@ -183,6 +201,133 @@ class _LivePageState extends State<LivePage> {
         ],
       ),
     );
+  }
+
+  /// The picture the phone sent, the alert, and the objects found (step 6.5d).
+  Widget _picture(SessionInfo live) {
+    return StreamBuilder<LiveFrame?>(
+      stream: _framesFor(live),
+      builder: (context, snap) {
+        final frame = snap.data;
+        final image = frame?.image;
+        final fresh = frame?.at != null && DateTime.now().difference(frame!.at!) < const Duration(seconds: 20);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (frame != null && frame.alertText != null && fresh) ...[
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: frame.alertLevel == 'stop' ? AppColors.red : AppColors.sun,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    '${frame.alertLevel == 'stop' ? 'STOP' : 'CAREFUL'} · ${frame.alertText}',
+                    style: AppText.wSection.copyWith(
+                      color: frame.alertLevel == 'stop' ? AppColors.white : AppColors.navy,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            _photoWithBoxes(frame),
+            if (frame != null && frame.text == null && image != null) ...[
+              const SizedBox(height: 8),
+              Text('The AI is looking at this picture…', style: AppText.wSmall.copyWith(color: AppColors.muted)),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'A small picture is sent only while someone watches, and never kept.',
+              style: AppText.wSmall.copyWith(color: AppColors.muted),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// The picture, as big as the page allows, with a box and a label on each
+  /// object (like on the phone). Red = dangerous (hazard), teal = the others.
+  Widget _photoWithBoxes(LiveFrame? frame) {
+    final image = frame?.image;
+    if (frame == null || image == null) {
+      return Container(
+        height: 300,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(20)),
+        child: Text(
+          'The picture appears with the next photo (every few seconds).',
+          textAlign: TextAlign.center,
+          style: AppText.wBody.copyWith(color: AppColors.white),
+        ),
+      );
+    }
+    final ratio = (frame.width > 0 && frame.height > 0) ? frame.width / frame.height : 4 / 3;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 620),
+        child: AspectRatio(
+          aspectRatio: ratio,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: LayoutBuilder(
+              builder: (context, box) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.memory(
+                    image,
+                    fit: BoxFit.fill, // the box keeps the picture's own shape
+                    gaplessPlayback: true, // no flicker between pictures
+                    semanticLabel: 'What the phone camera sees. ${frame.text ?? ''}',
+                  ),
+                  for (final o in frame.objects) ..._box(o, box.biggest),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// One object: a frame at box [left, top, right, bottom] (fractions 0..1)
+  /// and a label above it: "person · center · 2.5 m".
+  List<Widget> _box(Map<String, dynamic> o, Size size) {
+    final b = (o['box'] as List?)?.map((v) => (v as num).toDouble()).toList();
+    if (b == null || b.length != 4) return const [];
+    final danger = o['hazard'] == true;
+    final color = danger ? AppColors.red : AppColors.teal;
+    final left = b[0] * size.width, top = b[1] * size.height;
+    final width = (b[2] - b[0]) * size.width, height = (b[3] - b[1]) * size.height;
+    final distance = (o['distance_m'] as num?)?.toStringAsFixed(1);
+    final label = '${o['name']} · ${o['position']}${distance == null ? '' : ' · $distance m'}';
+    return [
+      Positioned(
+        left: left,
+        top: top,
+        width: width,
+        height: height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: color, width: 3),
+            borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+      ),
+      Positioned(
+        left: left,
+        top: top < 30 ? top + 4 : top - 28, // inside the box if there is no room above
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+          child: Text(label, style: AppText.wSmall.copyWith(color: AppColors.white, fontWeight: FontWeight.w700)),
+        ),
+      ),
+    ];
   }
 
   Widget _history() {

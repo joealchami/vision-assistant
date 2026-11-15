@@ -16,6 +16,7 @@ class DescribeResult {
     required this.alertLevel,
     required this.alertText,
     required this.objects,
+    this.rawObjects = const [],
   });
 
   final String text; // "A door on your right, about 3 meters away."
@@ -24,16 +25,24 @@ class DescribeResult {
   final String? alertText; // "Stop. Stairs going down, about 1 meter ahead."
   final List<DetectedObject> objects; // drawn on the camera image
 
+  /// The objects exactly as the server sent them (name, position, distance_m,
+  /// box [left, top, right, bottom] as fractions, hazard). Sent as they are to
+  /// the web Live page so it can draw the boxes too (step 6.5e).
+  final List<Map<String, dynamic>> rawObjects;
+
   factory DescribeResult.fromJson(Map<String, dynamic> json) {
     final alert = json['alert'] as Map<String, dynamic>?;
+    final objects = (json['objects'] as List? ?? const []);
     return DescribeResult(
       text: json['text'] as String,
       sceneChanged: json['scene_changed'] as bool? ?? true,
       alertLevel: alert == null ? null : (alert['level'] == 'stop' ? AlertLevel.stop : AlertLevel.careful),
       alertText: alert?['text'] as String?,
       objects: [
-        for (final o in (json['objects'] as List? ?? const []))
-          DetectedObject.fromJson(o as Map<String, dynamic>),
+        for (final o in objects) DetectedObject.fromJson(o as Map<String, dynamic>),
+      ],
+      rawObjects: [
+        for (final o in objects) Map<String, dynamic>.from(o as Map),
       ],
     );
   }

@@ -8,6 +8,7 @@ import '../app_settings.dart';
 import '../config.dart';
 import '../services/auth_service.dart';
 import '../services/describe_api.dart';
+import '../services/live_share.dart';
 import '../services/photo_tools.dart';
 import '../services/session_store.dart';
 import '../theme/app_colors.dart';
@@ -142,6 +143,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       // A new session starts every time the camera opens (and after the background).
       _sessionId = _newSessionId();
       SessionStore.start(_sessionId);
+      // Live watching (step 6.5d): say who starts watching from the web.
+      LiveShare.instance.start(_sessionId, onFamilyJoined: _familyJoined);
       _startLoop();
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
@@ -204,6 +207,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       // 2. Upright, JPEG, longest side 640 px (as in the API contract).
       final photo = await preparePhoto(cameraJpeg);
 
+      // Someone watching on the web? Send them the picture now, without
+      // waiting for the AI (step 6.5e).
+      LiveShare.instance.sendPhoto(photo);
+
       // 3. Ask the server.
       final result = await DescribeApi.describe(
         photo: photo,
@@ -214,6 +221,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       oneMoment?.cancel();
       if (!mounted) return;
       _showResult(result, trigger: trigger);
+      // ...then the sentence, the alert and the boxes for that picture.
+      unawaited(LiveShare.instance.sendResult(result));
     } on ServerProblem catch (problem) {
       oneMoment?.cancel();
       debugPrint('Vision Assistant: $problem');
@@ -365,6 +374,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (jobs.isEmpty) return false;
     final results = await Future.wait(jobs);
     return results.contains(true);
+  }
+
+  /// A family member opened the Live page on the web: the user always knows (step 6.5d).
+  void _familyJoined(String name) {
+    if (!mounted) return;
+    Haptics.tap();
+    unawaited(_tell(LiveShare.joinedSentence(name, AppSettings.language), morse: 'WATCH'));
   }
 
   /// For the status line: "spoken aloud", "vibrated" or "spoken + vibrated".

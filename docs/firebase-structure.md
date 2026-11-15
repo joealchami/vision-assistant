@@ -1,4 +1,4 @@
-# Firebase structure (version 1.3)
+# Firebase structure (version 1.4)
 
 ## Firestore
 
@@ -17,7 +17,12 @@ users/{uid}/sessions/{sessionId}
     counts: { descriptions, questions, alerts }
 
 users/{uid}/sessions/{sessionId}/watchers/{memberUid}   (step 6.5c)
-    name, since     a family member watching this session live (deleted when they leave)
+    name, since     someone watching this session live on the web (deleted when they leave)
+
+users/{uid}/sessions/{sessionId}/live/now                  (step 6.5d)
+    image (small JPEG, 360 px), at, text, alert { level, text }, objects, language
+    written by the phone after each description ONLY while someone watches;
+    replaced every time, deleted when nobody watches or the session ends
 
 users/{uid}/sessions/{sessionId}/events/{eventId}
     type: "description" | "question" | "alert"
@@ -67,6 +72,7 @@ Spoken audio is not stored. The dashboard replays any answer from its `text` wit
 
 Security rules: `docs/firestore.rules`.
 - v1 (step 5.5): a user reads and writes only their own `users/{uid}` and everything inside it.
+- v2.2 (step 6.5d): family reads sessions and events; the live picture only while `letFamilyWatch` is on.
 - v2.1 (step 6.5c): a family member may add themselves to `watchers` of a session, only if the owner's
   `settings.letFamilyWatch` is not false.
 - v2 (step 6.5): a family member with an `access/{ownerUid}_{memberUid}` document can **read** the owner's

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app_settings.dart';
 import 'auth_service.dart';
+import 'live_share.dart';
 import 'user_store.dart';
 
 /// Saves each camera session in Firestore:
@@ -73,6 +74,7 @@ class SessionStore {
 
   /// The camera closed or the app went to the background.
   static void end() {
+    LiveShare.instance.stop(); // nobody can watch an ended session (step 6.5d)
     final session = _current;
     if (session == null) return;
     _heartbeat?.cancel();
