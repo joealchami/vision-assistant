@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../config.dart';
+import '../services/ask_api.dart';
 import '../services/auth_service.dart';
 import '../services/describe_api.dart';
 import '../services/live_share.dart';
@@ -18,6 +22,7 @@ import '../theme/app_text.dart';
 import '../voice/haptics.dart';
 import '../voice/morse.dart';
 import '../voice/morse_teller.dart';
+import '../voice/question_recorder.dart';
 import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/alert_banner.dart';
@@ -63,6 +68,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _serverDown = false; // true after a failed request, so we speak the problem only once
   bool _sceneNotSpokenYet = false; // a new scene arrived while the app was speaking: say it next time
 
+  // ---------- Asking by voice (step 6.6) ----------
+  final QuestionRecorder _recorder = QuestionRecorder();
+  bool _starting = false; // between the press and the microphone being on
+  bool _listening = false; // recording the question
+  bool _thinking = false; // the question is on its way to the server
+  Future<Uint8List?>? _questionPhoto; // the photo taken when the question started
+
   /// One id per opening of the camera, e.g. "2026-10-28_12-40-05".
   /// The same id names the session in Firebase (step 5.5).
   String _sessionId = '';
@@ -82,6 +94,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _stopLoop();
     SessionStore.end(); // the camera closes: the session ends in Firebase
+    unawaited(_recorder.dispose());
     _camera?.dispose();
     Speaker.instance.stop();
     MorseTeller.instance.stop();
@@ -176,6 +189,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// The user tapped the camera image: "describe now".
   void _onTap() {
+    if (_listening) {
+      _finishQuestion(); // tapping while asking = "I finished my question"
+      return;
+    }
     Haptics.tap(); // 1 short vibration = "I got your tap"
     if (_waitingForServer) {
       _tapWaiting = true; // a photo is already on its way: describe right after it
@@ -247,6 +264,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   // =====================================================================
 
   void _showResult(DescribeResult result, {required String trigger}) {
+    // A description that arrives while the user is asking: keep quiet, the
+    // microphone is on (and the user is waiting for their answer).
+    if (_starting || _listening || _thinking) return;
     // "Obstacle alerts" off in Settings: an alert becomes a normal description.
     if (!AppSettings.obstacleAlerts && result.alertLevel != null) {
       result = DescribeResult(
@@ -376,6 +396,176 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return results.contains(true);
   }
 
+  // =====================================================================
+  // Asking a question by voice (step 6.6)
+  // =====================================================================
+
+  /// "Ask a question" tapped, or the screen double-tapped:
+  /// first press = start listening (stops by itself after a pause),
+  /// second press = "I finished my question".
+  void _askPressed() {
+    if (_thinking) return;
+    if (_listening) {
+      _finishQuestion();
+    } else {
+      _startQuestion(autoStop: true);
+    }
+  }
+
+  Future<void> _startQuestion({required bool autoStop}) async {
+    if (_starting || _listening || _thinking || _camera == null) return;
+    _starting = true; // a second press now must not start a second recording
+    _stopLoop(); // no descriptions while the user speaks
+    await Speaker.instance.stop(); // the microphone must not hear the app
+    await MorseTeller.instance.stop();
+    Haptics.tap(); // 1 buzz = "speak now"
+
+    bool started;
+    try {
+      started = await _recorder.start(autoStop: autoStop, onAutoStop: _finishQuestion);
+    } catch (e) {
+      debugPrint('Vision Assistant: microphone problem $e');
+      started = false;
+    }
+    _starting = false;
+    if (!started) {
+      unawaited(_tell(_prompt(PromptId.microphoneOff)));
+      _startLoop();
+      return;
+    }
+    _questionPhoto = _photoForQuestion(); // what is in front of the user now
+    if (!mounted) return;
+    setState(() {
+      _listening = true;
+      _text = 'Listening… ask your question.';
+      _status = AppSettings.askMode == AskMode.holdButton && !autoStop
+          ? 'Listening · release when done'
+          : 'Listening · tap again when done';
+      _objects = const [];
+    });
+  }
+
+  /// Takes the photo for the question (waits if a description photo is being taken).
+  Future<Uint8List?> _photoForQuestion() async {
+    for (var i = 0; i < 20 && (_waitingForServer || (_camera?.value.isTakingPicture ?? false)); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    final camera = _camera;
+    if (camera == null || !camera.value.isInitialized) return null;
+    try {
+      final file = await camera.takePicture();
+      final bytes = await file.readAsBytes();
+      unawaited(File(file.path).delete().then((_) {}, onError: (_) {}));
+      return await preparePhoto(bytes);
+    } catch (e) {
+      debugPrint('Vision Assistant: no photo for the question ($e)');
+      return null;
+    }
+  }
+
+  Future<void> _finishQuestion() async {
+    if (!_listening) return;
+    _listening = false;
+    _thinking = true;
+    Haptics.tap(); // 1 buzz = "got it"
+    final audio = await _recorder.stop();
+    final photo = await _questionPhoto;
+    _questionPhoto = null;
+    await _sendQuestion(audio, photo);
+  }
+
+  /// Debug builds only (the emulator's microphone often records silence on
+  /// Windows): asks the question recorded in assets/test/question.m4a, with
+  /// a real photo. The rest is exactly the same path as a spoken question.
+  Future<void> _askTestQuestion() async {
+    if (_starting || _listening || _thinking || _camera == null) return;
+    _thinking = true;
+    _stopLoop();
+    await Speaker.instance.stop();
+    await MorseTeller.instance.stop();
+    Haptics.tap();
+    Uint8List? audio;
+    try {
+      audio = (await rootBundle.load('assets/test/question.m4a')).buffer.asUint8List();
+    } catch (e) {
+      debugPrint('Vision Assistant: no assets/test/question.m4a ($e)');
+    }
+    final photo = await _photoForQuestion();
+    await _sendQuestion(audio, photo);
+  }
+
+  /// Sends the recording + photo to /ask, then shows, speaks and counts the answer.
+  Future<void> _sendQuestion(Uint8List? audio, Uint8List? photo) async {
+    if (!mounted) {
+      _thinking = false;
+      return;
+    }
+    setState(() {
+      _text = 'Thinking…';
+      _status = 'Your question is on its way';
+    });
+
+    try {
+      if (audio == null || photo == null) {
+        throw const ServerProblem(ServerProblemKind.badPhoto, 'No recording or no photo');
+      }
+      final answer = await AskApi.ask(photo: photo, audio: audio, language: _language, sessionId: _sessionId);
+      if (!mounted) return;
+      debugPrint('Vision Assistant: asked "${answer.question}" -> "${answer.text}" (${answer.reason ?? 'ok'})');
+      _serverDown = false;
+      setState(() {
+        _text = answer.text;
+        _status = answer.question.isEmpty ? 'Answer · $_givenBy' : 'You asked: "${answer.question}"';
+      });
+      if (answer.understood) SessionStore.countQuestion(answer.question, answer.text);
+      // Not understood: in Morse just "AGAIN" (ask again), not the whole sentence.
+      unawaited(_tell(answer.text, morse: answer.understood ? _morseForAnswer(answer.text) : 'AGAIN'));
+    } on ServerProblem catch (problem) {
+      debugPrint('Vision Assistant: $problem');
+      // A question that fails is ALWAYS shown and said (never stays on "Thinking…").
+      if (mounted) {
+        final message = problem.kind == ServerProblemKind.notReachable
+            ? _prompt(PromptId.serverError)
+            : _prompt(PromptId.blurry);
+        setState(() {
+          _text = message;
+          _status = 'Question not answered · try again';
+        });
+        unawaited(_tell(message, morse: 'AGAIN'));
+      }
+    } catch (e) {
+      // Anything else (should not happen): never leave the screen on "Thinking…".
+      debugPrint('Vision Assistant: question problem $e');
+      if (mounted) {
+        setState(() {
+          _text = _prompt(PromptId.serverError);
+          _status = 'Question not answered · try again';
+        });
+      }
+    } finally {
+      _thinking = false;
+      if (mounted) _startLoop();
+    }
+  }
+
+  /// A short Morse version of an answer: its first 3 meaningful words.
+  /// "The door is on your right, about 3 meters away." -> "DOOR RIGHT 3".
+  /// Morse has only A-Z and 0-9, so an Arabic answer becomes "ANS".
+  static const _skip = {
+    'THE', 'AND', 'YOU', 'YOUR', 'ARE', 'THERE', 'THIS', 'THAT', 'FOR', 'WITH', 'ABOUT', 'AWAY',
+    'METER', 'METERS', 'FRONT', 'HAS', 'HAVE', 'WAS', 'ITS', 'LES', 'DES', 'UNE', 'EST', 'VOUS',
+  };
+  static String _morseForAnswer(String text) {
+    final words = text
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9 ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => (w.length >= 3 || RegExp(r'^[0-9]+$').hasMatch(w)) && !_skip.contains(w))
+        .take(3)
+        .toList();
+    return words.isEmpty ? 'ANS' : words.join(' ');
+  }
+
   /// A family member opened the Live page on the web: the user always knows (step 6.5d).
   void _familyJoined(String name) {
     if (!mounted) return;
@@ -424,6 +614,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: cameraOn ? _onTap : null,
+                // Settings -> To ask a question -> Double-tap the screen (step 6.6)
+                onDoubleTap: cameraOn && AppSettings.askMode == AskMode.doubleTap ? _askPressed : null,
                 child: cameraOn
                     ? _fullScreenPreview(camera)
                     : Center(
@@ -455,6 +647,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                       children: [
                         _livePill(cameraOn),
                         const Spacer(),
+                        if (kDebugMode) ...[_testQuestionButton(), const SizedBox(width: AppSpace.s2)],
                         _settingsButton(),
                       ],
                     ),
@@ -474,17 +667,40 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             left: 0,
             right: 0,
             bottom: 0,
-            child: AnswerSheet(
-              text: _text,
-              status: _status,
-              onAsk: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Voice questions come in a later step')),
-                );
-              },
+            // Settings -> To ask a question -> Hold the big button: record while held (step 6.6)
+            child: GestureDetector(
+              onLongPressStart: AppSettings.askMode == AskMode.holdButton ? (_) => _startQuestion(autoStop: false) : null,
+              onLongPressEnd: AppSettings.askMode == AskMode.holdButton ? (_) => _finishQuestion() : null,
+              child: AnswerSheet(
+                text: _text,
+                status: _status,
+                onAsk: _askPressed, // a simple tap works in every mode
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Debug builds only: "ask the recorded test question" (see _askTestQuestion).
+  /// It never appears in the real app (release build).
+  Widget _testQuestionButton() {
+    return Semantics(
+      button: true,
+      label: 'Test question',
+      child: SizedBox(
+        width: 56,
+        height: 56,
+        child: Material(
+          color: AppColors.sun,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: _askTestQuestion,
+            child: const Icon(Icons.science_outlined, color: AppColors.navy, size: 30),
+          ),
+        ),
       ),
     );
   }

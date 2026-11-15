@@ -65,6 +65,14 @@ class SessionStore {
         'lastAt': FieldValue.serverTimestamp(),
       });
 
+  /// A spoken question and its answer (step 6.6).
+  static void countQuestion(String question, String answer) => _update({
+        'counts.questions': FieldValue.increment(1),
+        'lastQuestion': question,
+        'lastText': answer,
+        'lastAt': FieldValue.serverTimestamp(),
+      });
+
   /// A new alert (Stop or Careful).
   static void countAlert(String text) => _update({
         'counts.alerts': FieldValue.increment(1),

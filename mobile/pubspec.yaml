@@ -46,6 +46,7 @@ dependencies:
   cloud_firestore: 6.0.0
   google_sign_in: 7.2.0
   google_sign_in_android: 7.2.7
+  record: 6.2.1
 
 dev_dependencies:
   flutter_test:
@@ -68,6 +69,9 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+    # Step 6.6: the recorded test question for the 🧪 button (debug builds only).
+  assets:
+    - assets/test/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

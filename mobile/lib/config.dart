@@ -10,8 +10,14 @@ class AppConfig {
 
   // Timing from docs/api-contract.md
   static const describeEvery = Duration(seconds: 2);
-  static const describeTimeout = Duration(seconds: 30);
-  static const askTimeout = Duration(seconds: 8);
+
+  /// The contract says 5 s. 10 s leaves room for a laptop CPU (vision takes about 0.7 s).
+  static const describeTimeout = Duration(seconds: 10);
+
+  /// The contract says 8 s. Whisper "small" takes about 12 s on Joe's laptop,
+  /// so 25 s for now. Back to about 8 s with Whisper "base" or a faster laptop.
+  static const askTimeout = Duration(seconds: 45);
+
   static const sayWaitingAfter = Duration(seconds: 2);
 
   /// The longest side of the photo sent to the server, in pixels.

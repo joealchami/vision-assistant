@@ -40,3 +40,6 @@ server/last_question.txt
 
 # Output of server/run_tests.py
 server/test_results.txt
+
+mobile/assets/test/*.m4a
+web/.firebase/
