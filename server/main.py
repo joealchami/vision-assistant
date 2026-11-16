@@ -221,8 +221,9 @@ async def describe(
         last_scene_of_session[session_id] = []
         total_ms = elapsed_ms(start)
         print(f"/describe ({trigger})  photo: {problem} · total {total_ms} ms")
-        return {"text": quality.ADVICE[problem][language], "scene_changed": True, "alert": None,
-                "objects": [], "timing_ms": {"yolo": 0, "depth": 0, "total": total_ms}}
+        return {"text": quality.ADVICE[problem][language], "photo_problem": problem,
+                "scene_changed": True, "alert": None, "objects": [],
+                "timing_ms": {"yolo": 0, "depth": 0, "total": total_ms}}
 
     # 1) YOLO: what + where
     yolo_start = time.perf_counter()
@@ -234,8 +235,9 @@ async def describe(
         last_scene_of_session[session_id] = []
         total_ms = elapsed_ms(start)
         print(f"/describe ({trigger})  yolo {yolo_ms} ms · photo: blurry · total {total_ms} ms")
-        return {"text": quality.ADVICE["blurry"][language], "scene_changed": True, "alert": None,
-                "objects": [], "timing_ms": {"yolo": yolo_ms, "depth": 0, "total": total_ms}}
+        return {"text": quality.ADVICE["blurry"][language], "photo_problem": "blurry",
+                "scene_changed": True, "alert": None, "objects": [],
+                "timing_ms": {"yolo": yolo_ms, "depth": 0, "total": total_ms}}
 
     # 2) Depth: how far. Reused if nothing moved since the last photo (safe: a box that
     #    grows means the user walks closer, so depth runs again).
@@ -298,6 +300,7 @@ async def describe(
 
     return {
         "text": text,
+        "photo_problem": None,             # the photo was fine (step 4.11)
         "scene_changed": scene_changed,
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,

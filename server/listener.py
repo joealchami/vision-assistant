@@ -11,7 +11,9 @@ from faster_whisper import WhisperModel
 
 # "small" understands Arabic much better than "base", and is still OK on a CPU.
 # "int8" = a lighter version of the model: about 2x faster, same quality for short questions.
-MODEL_SIZE = "small"
+# "small" is the most accurate one that still fits our 8 second limit. A slower laptop can
+# choose a lighter one without touching the code:  set WHISPER_MODEL=base before starting.
+MODEL_SIZE = os.getenv("WHISPER_MODEL", "small")
 THREADS = os.cpu_count() or 4          # step 4.7: use every CPU core, not only 4
 model = WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8", cpu_threads=THREADS)
 
