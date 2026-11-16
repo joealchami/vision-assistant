@@ -35,6 +35,8 @@ class _MorseScreenState extends State<MorseScreen> {
     'CLEAR': 'The danger is gone',
     'BLUR': 'The photo was too blurry',
     'WATCH': 'Someone from your family started watching live',
+    'AGAIN': 'Your question was not understood: ask again',
+    'ANS': 'An answer that cannot be spelled (for example in Arabic): switch to voice',
   };
 
   @override

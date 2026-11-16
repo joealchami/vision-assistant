@@ -11,8 +11,12 @@ import 'user_store.dart';
 /// Saves each camera session in Firestore:
 ///   users/{uid}/sessions/{sessionId}
 ///
-/// The app writes: start, counts, the last sentence, and the end.
-/// The server will add each event inside the session (step 5.6).
+/// The app writes: start, counts, the last sentence, the end, and one event
+/// for each thing it told the user (step 6.8):
+///   users/{uid}/sessions/{sessionId}/events/{eventId}
+///     type "description" | "question" | "alert", time, text,
+///     question (questions only), alertLevel (alerts only), objects, serverMs
+/// No photo and no recording is ever saved: only the words and the object names.
 ///
 /// Writes never block the camera: Firestore keeps them on the phone
 /// and sends them as soon as there is internet.
@@ -59,26 +63,72 @@ class SessionStore {
   }
 
   /// A new description was spoken and shown.
-  static void countDescription(String text) => _update({
-        'counts.descriptions': FieldValue.increment(1),
-        'lastText': text,
-        'lastAt': FieldValue.serverTimestamp(),
-      });
+  static void countDescription(String text, {List<Map<String, dynamic>> objects = const [], int? serverMs}) {
+    _update({
+      'counts.descriptions': FieldValue.increment(1),
+      'lastText': text,
+      'lastAt': FieldValue.serverTimestamp(),
+    });
+    _addEvent({'type': 'description', 'text': text, 'objects': _small(objects), 'serverMs': serverMs});
+  }
 
   /// A spoken question and its answer (step 6.6).
-  static void countQuestion(String question, String answer) => _update({
-        'counts.questions': FieldValue.increment(1),
-        'lastQuestion': question,
-        'lastText': answer,
-        'lastAt': FieldValue.serverTimestamp(),
-      });
+  static void countQuestion(String question, String answer, {int? serverMs}) {
+    _update({
+      'counts.questions': FieldValue.increment(1),
+      'lastQuestion': question,
+      'lastText': answer,
+      'lastAt': FieldValue.serverTimestamp(),
+    });
+    _addEvent({'type': 'question', 'question': question, 'text': answer, 'serverMs': serverMs});
+  }
 
   /// A new alert (Stop or Careful).
-  static void countAlert(String text) => _update({
-        'counts.alerts': FieldValue.increment(1),
-        'lastText': text,
-        'lastAt': FieldValue.serverTimestamp(),
-      });
+  static void countAlert(
+    String text, {
+    required String level, // "stop" or "careful"
+    List<Map<String, dynamic>> objects = const [],
+    int? serverMs,
+  }) {
+    _update({
+      'counts.alerts': FieldValue.increment(1),
+      'lastText': text,
+      'lastAt': FieldValue.serverTimestamp(),
+    });
+    _addEvent({
+      'type': 'alert',
+      'text': text,
+      'alertLevel': level,
+      'objects': _small(objects),
+      'serverMs': serverMs,
+    });
+  }
+
+  /// One line of the session's history, read by the web timeline and Stats (step 6.8).
+  /// The id is the time, so events sort by themselves: "14-20-07-123".
+  static void _addEvent(Map<String, Object?> data) {
+    final session = _current;
+    if (session == null) return;
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final id = '${two(now.hour)}-${two(now.minute)}-${two(now.second)}-${now.millisecond.toString().padLeft(3, '0')}';
+    _write(() => session.collection('events').doc(id).set({
+          ...data,
+          'time': FieldValue.serverTimestamp(),
+          'phoneTime': Timestamp.fromDate(now), // exact order even before the server time arrives
+        }));
+  }
+
+  /// Only what the history needs: no boxes, at most 10 objects.
+  static List<Map<String, Object?>> _small(List<Map<String, dynamic>> objects) => [
+        for (final o in objects.take(10))
+          {
+            'name': o['name'],
+            'position': o['position'],
+            'distance_m': o['distance_m'],
+            'hazard': o['hazard'] ?? false,
+          },
+      ];
 
   /// The camera closed or the app went to the background.
   static void end() {

@@ -17,6 +17,8 @@ class DescribeResult {
     required this.alertText,
     required this.objects,
     this.rawObjects = const [],
+    this.serverMs,
+    this.photoProblem,
   });
 
   final String text; // "A door on your right, about 3 meters away."
@@ -30,9 +32,30 @@ class DescribeResult {
   /// the web Live page so it can draw the boxes too (step 6.5e).
   final List<Map<String, dynamic>> rawObjects;
 
+  /// How long the AI took on the server (timing_ms.total), for the web Stats page (step 6.8).
+  final int? serverMs;
+
+  /// Set when the photo itself is the problem (finger on the lens, too dark,
+  /// blurry): the text is advice, not a description. Morse says "BLUR" (step 6.8).
+  /// Needs the server field "photo_problem"; without it the app works as before.
+  final String? photoProblem;
+
+  /// The same result without the alert ("Obstacle alerts" off in Settings).
+  DescribeResult withoutAlert() => DescribeResult(
+        text: text,
+        sceneChanged: sceneChanged,
+        alertLevel: null,
+        alertText: null,
+        objects: objects,
+        rawObjects: rawObjects,
+        serverMs: serverMs,
+        photoProblem: photoProblem,
+      );
+
   factory DescribeResult.fromJson(Map<String, dynamic> json) {
     final alert = json['alert'] as Map<String, dynamic>?;
     final objects = (json['objects'] as List? ?? const []);
+    final timing = json['timing_ms'] as Map<String, dynamic>?;
     return DescribeResult(
       text: json['text'] as String,
       sceneChanged: json['scene_changed'] as bool? ?? true,
@@ -44,6 +67,8 @@ class DescribeResult {
       rawObjects: [
         for (final o in objects) Map<String, dynamic>.from(o as Map),
       ],
+      serverMs: (timing?['total'] as num?)?.round(),
+      photoProblem: json['photo_problem'] as String?,
     );
   }
 }

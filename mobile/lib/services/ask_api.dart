@@ -9,18 +9,26 @@ import 'describe_api.dart';
 
 /// The server's answer to a spoken question (POST /ask in docs/api-contract.md).
 class AskResult {
-  const AskResult({required this.question, required this.text, required this.understood, required this.reason});
+  const AskResult({
+    required this.question,
+    required this.text,
+    required this.understood,
+    required this.reason,
+    this.serverMs,
+  });
 
   final String question; // what Whisper heard: "Where is the door?"
   final String text; // the answer to speak: "The door is on your right, about 3 meters away."
   final bool understood;
   final String? reason; // null, "no_speech", "not_understood", "bad_photo"
+  final int? serverMs; // timing_ms.total: listening + looking on the server (step 6.8)
 
   factory AskResult.fromJson(Map<String, dynamic> json) => AskResult(
         question: json['question'] as String? ?? '',
         text: json['text'] as String? ?? '',
         understood: json['understood'] as bool? ?? false,
         reason: json['reason'] as String?,
+        serverMs: ((json['timing_ms'] as Map<String, dynamic>?)?['total'] as num?)?.round(),
       );
 }
 

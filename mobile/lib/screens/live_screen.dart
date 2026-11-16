@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import '../app_settings.dart';
 import '../config.dart';
@@ -75,6 +77,17 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _thinking = false; // the question is on its way to the server
   Future<Uint8List?>? _questionPhoto; // the photo taken when the question started
 
+  // ---------- Repeat (step 6.7): shake the phone, or tap the answer ----------
+  String? _lastSaid; // the last description / alert / answer given
+  String? _lastMorse;
+  StreamSubscription<UserAccelerometerEvent>? _shakeSub;
+  DateTime _shakeStart = DateTime(2000);
+  DateTime _lastShake = DateTime(2000);
+  int _shakeHits = 0;
+
+  // ---------- Volume button to ask (step 6.7) ----------
+  DateTime? _volumeDownAt;
+
   /// One id per opening of the camera, e.g. "2026-10-28_12-40-05".
   /// The same id names the session in Firebase (step 5.5).
   String _sessionId = '';
@@ -86,12 +99,16 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_onKey); // volume buttons (step 6.7)
+    _listenForShake(); // shake = repeat (step 6.7)
     _startCamera();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _shakeSub?.cancel();
     _stopLoop();
     SessionStore.end(); // the camera closes: the session ends in Firebase
     unawaited(_recorder.dispose());
@@ -269,14 +286,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (_starting || _listening || _thinking) return;
     // "Obstacle alerts" off in Settings: an alert becomes a normal description.
     if (!AppSettings.obstacleAlerts && result.alertLevel != null) {
-      result = DescribeResult(
-        text: result.text,
-        sceneChanged: result.sceneChanged,
-        alertLevel: null,
-        alertText: null,
-        objects: result.objects,
-      );
+      result = result.withoutAlert();
     }
+    final badPhoto = result.photoProblem != null; // advice ("hold the phone still"), not a description
 
     // The server answered again after a problem: say so once.
     if (_serverDown) {
@@ -288,9 +300,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final newAlert = result.alertLevel != null && result.alertText != _alertText;
     final speakScene = result.sceneChanged || _sceneNotSpokenYet || trigger == 'tap' || hadAlert;
 
-    // Count each NEW description once in Firebase (not the repeats).
-    if (result.alertLevel == null && (result.sceneChanged || trigger == 'tap' || hadAlert)) {
-      SessionStore.countDescription(result.text);
+    // Count each NEW description once in Firebase (not the repeats), and add
+    // it to the session's history (step 6.8). Photo advice is not counted.
+    if (!badPhoto && result.alertLevel == null && (result.sceneChanged || trigger == 'tap' || hadAlert)) {
+      SessionStore.countDescription(result.text, objects: result.rawObjects, serverMs: result.serverMs);
     }
 
     setState(() {
@@ -313,7 +326,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // Rule 1: an alert interrupts everything. Only once per alert, not every 2 seconds.
     if (result.alertLevel != null) {
       if (newAlert || trigger == 'tap') {
-        SessionStore.countAlert(result.alertText!);
+        SessionStore.countAlert(
+          result.alertText!,
+          level: result.alertLevel!.name, // "stop" or "careful"
+          objects: result.rawObjects,
+          serverMs: result.serverMs,
+        );
         final isStop = result.alertLevel == AlertLevel.stop;
         // In vibration mode the Morse message starts with the same long buzz,
         // so the normal alert buzz is not played twice.
@@ -323,6 +341,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           morse: _morseFor(result.objects, dangerFirst: true) ?? (isStop ? 'STOP' : 'CAREFUL'),
           priority: SpeechPriority.alert,
           alert: isStop ? MorseAlert.stop : MorseAlert.careful,
+          remember: true,
         ));
       }
       return;
@@ -331,19 +350,21 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // The danger is gone: "Path clear." followed by the new scene.
     if (hadAlert) {
       final message = '${_prompt(PromptId.alertClear)} ${result.text}';
-      unawaited(_tell(message, morse: 'CLEAR'));
+      unawaited(_tell(message, morse: 'CLEAR', remember: true));
       return;
     }
 
     // Rule 2: answer a tap (interrupts a description) ...
     if (trigger == 'tap') {
-      unawaited(_tell(result.text, morse: _morseFor(result.objects) ?? 'NONE'));
+      final morse = badPhoto ? 'BLUR' : (_morseFor(result.objects) ?? 'NONE');
+      unawaited(_tell(result.text, morse: morse, remember: true));
       return;
     }
     // ... or speak a new scene. A description never interrupts: if the app is
     // busy speaking, it is skipped now and said with the next photo.
     if (speakScene) {
-      _tell(result.text, morse: _morseFor(result.objects), priority: SpeechPriority.description)
+      final morse = badPhoto ? 'BLUR' : _morseFor(result.objects);
+      _tell(result.text, morse: morse, priority: SpeechPriority.description, remember: true)
           .then((given) => _sceneNotSpokenYet = !given);
     }
   }
@@ -380,11 +401,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   ///   Both      -> both at the same time
   /// The same priority rules apply to both (alert > answer > description).
   /// Returns true if the message was given, false if it was skipped.
+  /// [remember]: keep it for "repeat" (descriptions, alerts, answers; not "One moment").
   Future<bool> _tell(
     String spoken, {
     String? morse,
     SpeechPriority priority = SpeechPriority.answer,
     MorseAlert? alert,
+    bool remember = false,
   }) async {
     final jobs = <Future<bool>>[
       if (AppSettings.speaks) Speaker.instance.say(spoken, priority: priority),
@@ -393,7 +416,72 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     ];
     if (jobs.isEmpty) return false;
     final results = await Future.wait(jobs);
-    return results.contains(true);
+    final given = results.contains(true);
+    if (given && remember) {
+      _lastSaid = spoken;
+      _lastMorse = morse;
+    }
+    return given;
+  }
+
+  // =====================================================================
+  // Repeat: shake the phone, or tap the answer (step 6.7)
+  // =====================================================================
+
+  /// Says the last description, alert or answer again.
+  void _repeatLast() {
+    if (_starting || _listening || _thinking) return;
+    final said = _lastSaid;
+    if (said == null) return;
+    Haptics.tap();
+    debugPrint('Vision Assistant: repeat "$said"');
+    unawaited(_tell(said, morse: _lastMorse));
+  }
+
+  /// A shake = 3 strong movements within 0.8 s (gravity removed by the sensor).
+  /// Then nothing for 2 s, so one shake repeats only once.
+  void _listenForShake() {
+    _shakeSub = userAccelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen(
+      (e) {
+        final strength = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z); // m/s²
+        if (strength < 14) return;
+        final now = DateTime.now();
+        if (now.difference(_shakeStart) > const Duration(milliseconds: 800)) {
+          _shakeStart = now;
+          _shakeHits = 0;
+        }
+        _shakeHits++;
+        if (_shakeHits >= 3 && now.difference(_lastShake) > const Duration(seconds: 2)) {
+          _lastShake = now;
+          _shakeHits = 0;
+          _repeatLast();
+        }
+      },
+      onError: (Object e) => debugPrint('Vision Assistant: no motion sensor ($e)'),
+    );
+  }
+
+  // =====================================================================
+  // Volume button to ask (step 6.7): Settings -> To ask a question -> Press a volume button
+  // =====================================================================
+
+  /// Press = start listening (stops by itself after a pause); press again = done.
+  /// Hold = push to talk: releasing sends the question.
+  /// In this mode the volume buttons ask, so they do not change the volume.
+  bool _onKey(KeyEvent event) {
+    if (AppSettings.askMode != AskMode.volumeButton || _camera == null) return false;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.audioVolumeUp && key != LogicalKeyboardKey.audioVolumeDown) return false;
+    if (event is KeyDownEvent) {
+      _volumeDownAt = DateTime.now();
+      _askPressed();
+    } else if (event is KeyUpEvent) {
+      final down = _volumeDownAt;
+      _volumeDownAt = null;
+      final held = down != null && DateTime.now().difference(down) > const Duration(milliseconds: 800);
+      if (held && _listening) _finishQuestion();
+    }
+    return true; // handled: Android does not change the volume
   }
 
   // =====================================================================
@@ -517,9 +605,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         _text = answer.text;
         _status = answer.question.isEmpty ? 'Answer · $_givenBy' : 'You asked: "${answer.question}"';
       });
-      if (answer.understood) SessionStore.countQuestion(answer.question, answer.text);
+      if (answer.understood) SessionStore.countQuestion(answer.question, answer.text, serverMs: answer.serverMs);
       // Not understood: in Morse just "AGAIN" (ask again), not the whole sentence.
-      unawaited(_tell(answer.text, morse: answer.understood ? _morseForAnswer(answer.text) : 'AGAIN'));
+      unawaited(_tell(answer.text, morse: answer.understood ? _morseForAnswer(answer.text) : 'AGAIN', remember: true));
     } on ServerProblem catch (problem) {
       debugPrint('Vision Assistant: $problem');
       // A question that fails is ALWAYS shown and said (never stays on "Thinking…").
@@ -669,6 +757,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             bottom: 0,
             // Settings -> To ask a question -> Hold the big button: record while held (step 6.6)
             child: GestureDetector(
+              onTap: _repeatLast, // tap the answer = hear it again (the Ask button keeps its own tap)
               onLongPressStart: AppSettings.askMode == AskMode.holdButton ? (_) => _startQuestion(autoStop: false) : null,
               onLongPressEnd: AppSettings.askMode == AskMode.holdButton ? (_) => _finishQuestion() : null,
               child: AnswerSheet(

@@ -1,4 +1,4 @@
-# Firebase structure (version 1.4)
+# Firebase structure (version 1.5)
 
 ## Firestore
 
@@ -24,15 +24,17 @@ users/{uid}/sessions/{sessionId}/live/now                  (step 6.5d)
     written by the phone after each description ONLY while someone watches;
     replaced every time, deleted when nobody watches or the session ends
 
-users/{uid}/sessions/{sessionId}/events/{eventId}
+users/{uid}/sessions/{sessionId}/events/{eventId}      (step 6.8, written by the phone)
+    eventId         the phone's time of day, e.g. 14-20-07-123
     type: "description" | "question" | "alert"
-    time
-    text            the sentence that was spoken
-    question        only for type "question"
+    time            server time
+    phoneTime       phone time (the order of events, also offline)
+    text            the sentence that was given (spoken and/or Morse)
+    question        only for type "question": what Whisper heard
     alertLevel      only for type "alert": "stop" | "careful"
-    objects: [ { name, position, distance_m, hazard, confidence } ]
-    snapshotPath    path in Storage
-    timingMs: { total, detection, depth, caption, speech }
+    objects: [ { name, position, distance_m, hazard } ]   at most 10, no boxes
+    serverMs        how long the AI server took (timing_ms.total)
+    one event per NEW description (not the repeats), per alert, per understood question
 
 invites/{ownerUid}_{email}            (step 6.5) the owner invites someone by email
     ownerUid, ownerName, email (small letters), createdAt
@@ -53,11 +55,8 @@ A session counts as **live** on the web only if `live == true` **and** `lastAt` 
 
 ## Storage
 
-```
-users/{uid}/sessions/{sessionId}/{eventId}.jpg
-```
-
-Spoken audio is not stored. The dashboard replays any answer from its `text` with text-to-speech.
+Not used. No photo and no recording is ever saved (privacy): only the live picture
+above, which is replaced every time and deleted. Spoken audio is not stored.
 
 ## Who writes
 
@@ -67,7 +66,7 @@ Spoken audio is not stored. The dashboard replays any answer from its `text` wit
 | `invites` | Web dashboard (the owner, Settings → Family access) |
 | `access` | Web dashboard (the family member, when accepting) |
 | `sessions/{sessionId}` | Mobile app |
-| `events` and snapshots | Server |
+| `events` | Mobile app (step 6.8; before: planned for the server in step 5.6) |
 | Everything | Read by the web dashboard |
 
 Security rules: `docs/firestore.rules`.
@@ -77,4 +76,5 @@ Security rules: `docs/firestore.rules`.
   `settings.letFamilyWatch` is not false.
 - v2 (step 6.5): a family member with an `access/{ownerUid}_{memberUid}` document can **read** the owner's
   profile and sessions, never write. Accepting needs an invite for the member's own **verified** email.
-- Next (step 5.6): the server writes events with the Admin SDK (it is not limited by these rules).
+- Events (step 6.8): written by the phone as the owner, so rule v1 already allows it, and v2 lets family
+  read them. The server needs no Firebase key at all.
