@@ -6,6 +6,7 @@ import '../services/family_service.dart';
 import '../services/web_auth.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
+import '../widgets/my_data_section.dart';
 
 /// Web design "Settings": change the phone app's preferences from the computer
 /// (easier for a helper setting it up for someone).
@@ -15,6 +16,7 @@ import '../theme/app_text.dart';
 /// when the app opens.
 ///
 /// Family access (step 6.5a): invite people by email, see who can view, remove them.
+/// Your data (step 6.11): download everything, delete the history or the account.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.uid});
 
@@ -209,6 +211,13 @@ class _SettingsPageState extends State<SettingsPage> {
               'Family access',
               'People you invite can see your sessions and statistics. They cannot change settings or delete anything.',
               [_FamilyAccess(uid: widget.uid, ownerName: _name.text.trim().isEmpty ? 'Someone' : _name.text.trim(), toast: _toast)],
+            ),
+
+            // ------------------------------------------------ Your data (step 6.11)
+            _section(
+              'Your data',
+              'Download a copy of everything saved about you, or delete it.',
+              [MyDataSection(uid: widget.uid, toast: _toast)],
             ),
 
             // ------------------------------------------------ AI server (step 6.10)
