@@ -17,11 +17,14 @@ BASE_CONF = 0.20     # YOLO gives us everything above 20%, then each class has i
 # Step 4.7 fixes: how sure YOLO must be, per class (default 30%).
 MIN_CONF = {
     "person": 0.25,  # missed people: accept a bit less sure (missing a person is worse)
-    "door": 0.55,    # windows were taken for doors
+    "door": 0.30,    # windows were taken for doors
     "bin": 0.50,     # false bins
 }
 DEFAULT_CONF = 0.30
-DOOR_MIN_BOTTOM = 0.60   # a door reaches the lower part of the photo; a window usually doesn't
+DOOR_MIN_BOTTOM = 0.45   # a door reaches the lower part of the photo; a window usually doesn't.
+                         # Step 4.2: 0.55 / 0.60 found only 2 of 10 real doors on our own photos
+                         # and rejected nothing, so both were relaxed. 0.30 / 0.45 finds 5 of 10
+                         # with no window mistaken for a door.
 
 model = YOLO(MODEL_PATH)   # loaded once, when the server starts
 
