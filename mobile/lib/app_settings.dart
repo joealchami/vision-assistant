@@ -49,6 +49,10 @@ class AppSettings {
   /// Chosen in Settings in step 6.3c; slow until then.
   static MorseSpeed morseSpeed = MorseSpeed.slow;
 
+  /// The AI server's address for a real phone, e.g. "192.168.1.25" (step 6.10).
+  /// Empty = the emulator address (AppConfig.defaultServerUrl).
+  static String serverUrl = '';
+
   /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
   static bool get vibrationMode => receiveBy != ReceiveBy.voice;
 
@@ -70,6 +74,7 @@ class AppSettings {
         'letFamilyWatch': letFamilyWatch,
         'setupDone': setupDone,
         'morseSpeed': morseSpeed.name,
+        'serverUrl': serverUrl,
       };
 
   /// Reads the settings saved in Firestore. Anything missing keeps its default.
@@ -88,6 +93,7 @@ class AppSettings {
     letFamilyWatch = map['letFamilyWatch'] as bool? ?? letFamilyWatch;
     setupDone = map['setupDone'] as bool? ?? setupDone;
     morseSpeed = _byName(MorseSpeed.values, map['morseSpeed'], morseSpeed);
+    serverUrl = map['serverUrl'] as String? ?? serverUrl;
   }
 
   /// Back to the defaults (used after Sign out, so the next user starts clean).
@@ -104,6 +110,7 @@ class AppSettings {
     letFamilyWatch = true;
     setupDone = false;
     morseSpeed = MorseSpeed.slow;
+    serverUrl = '';
   }
 
   static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {

@@ -38,15 +38,18 @@ class _SettingsPageState extends State<SettingsPage> {
     'askBeforeStartingCamera': false,
     'letFamilyWatch': true,
     'morseSpeed': 'slow',
+    'serverUrl': '',
   };
 
   late final Stream<Map<String, dynamic>?> _profile = DashboardData.profileOf(widget.uid);
   final _name = TextEditingController();
   bool _nameLoaded = false;
+  final _server = TextEditingController(); // step 6.10: the AI server address for a real phone
 
   @override
   void dispose() {
     _name.dispose();
+    _server.dispose();
     super.dispose();
   }
 
@@ -73,6 +76,29 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       _toast('Not saved: $e', error: true);
     }
+  }
+
+  /// Same rule as the phone (config.dart normalizeServer):
+  /// "192.168.1.25" -> "http://192.168.1.25:8000". '' if it is not an address.
+  static String _normalizeServer(String input) {
+    var text = input.trim();
+    if (text.isEmpty) return '';
+    if (!text.startsWith('http://') && !text.startsWith('https://')) text = 'http://$text';
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) return '';
+    if (uri.hasPort) return '${uri.scheme}://${uri.host}:${uri.port}';
+    return uri.scheme == 'http' ? 'http://${uri.host}:8000' : 'https://${uri.host}';
+  }
+
+  Future<void> _saveServer({bool clear = false}) async {
+    final typed = clear ? '' : _server.text.trim();
+    final address = _normalizeServer(typed);
+    if (typed.isNotEmpty && address.isEmpty) {
+      _toast('This is not an address. Example: 192.168.1.25', error: true);
+      return;
+    }
+    _server.text = address;
+    await _save('serverUrl', address);
   }
 
   void _toast(String text, {bool error = false}) {
@@ -102,6 +128,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
         if (!_nameLoaded) {
           _name.text = (profile['name'] as String?) ?? WebAuth.currentUser?.displayName ?? '';
+          _server.text = (get('serverUrl') as String?) ?? '';
           _nameLoaded = true;
         }
 
@@ -182,6 +209,51 @@ class _SettingsPageState extends State<SettingsPage> {
               'Family access',
               'People you invite can see your sessions and statistics. They cannot change settings or delete anything.',
               [_FamilyAccess(uid: widget.uid, ownerName: _name.text.trim().isEmpty ? 'Someone' : _name.text.trim(), toast: _toast)],
+            ),
+
+            // ------------------------------------------------ AI server (step 6.10)
+            _section(
+              'AI server (setup)',
+              'Only for a real phone: the address of the laptop running the AI server, on the same Wi-Fi or '
+                  'hotspot as the phone (on Windows: ipconfig -> IPv4 Address). Leave empty for the emulator. '
+                  'Then close and open the app on the phone.',
+              [
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  children: [
+                    _field(
+                      'Server address',
+                      TextField(
+                        controller: _server,
+                        decoration: const InputDecoration(hintText: '192.168.1.25 (empty = emulator)'),
+                        onSubmitted: (_) => _saveServer(),
+                      ),
+                    ),
+                    SizedBox(
+                      height: 52,
+                      child: TextButton(
+                        onPressed: _saveServer,
+                        style: TextButton.styleFrom(
+                          backgroundColor: AppColors.navy,
+                          foregroundColor: AppColors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: const Text('Save address'),
+                      ),
+                    ),
+                    SizedBox(
+                      height: 52,
+                      child: TextButton(
+                        onPressed: () => _saveServer(clear: true),
+                        child: const Text('Use the emulator'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
 
             // ------------------------------------------------ Live watching

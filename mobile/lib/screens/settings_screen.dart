@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
+import '../config.dart';
 import '../services/auth_service.dart';
+import '../services/server_check.dart';
 import '../services/settings_store.dart';
 import '../settings_labels.dart';
 import '../theme/app_colors.dart';
@@ -201,6 +203,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _gap,
             _rowButton('Hear the guide again', _hearGuide),
             _gap,
+            _serverRow(),
+            _gap,
             _accountBox(user?.displayName ?? user?.email ?? 'Signed in'),
           ],
         ),
@@ -257,6 +261,138 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _rowButton('Practice Morse', _openMorse),
         ],
       ),
+    );
+  }
+
+  // ------------------------------------------------------------ AI server (step 6.10)
+
+  /// "AI server address": only needed to set up a real phone (usually by a
+  /// helper, or from the web dashboard). Shows the address in use now.
+  Widget _serverRow() {
+    final custom = AppConfig.normalizeServer(AppSettings.serverUrl);
+    return Semantics(
+      button: true,
+      label: 'AI server address. ${custom.isEmpty ? 'Default, for the emulator' : custom}. For setup.',
+      excludeSemantics: true,
+      child: Material(
+        color: AppColors.gray100,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          onTap: _editServer,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 72),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('AI server address', style: AppText.mRow.copyWith(color: AppColors.navy)),
+                      const SizedBox(height: 2),
+                      Text(
+                        custom.isEmpty ? 'Default (emulator) · for setup' : custom,
+                        style: AppText.mCaption.copyWith(color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.navy),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Type the laptop's address, Test it, Save it.
+  Future<void> _editServer() async {
+    final input = TextEditingController(text: AppSettings.serverUrl);
+    String? result; // what the Test button found
+    bool testing = false;
+
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) {
+          Future<void> test() async {
+            final typed = input.text.trim();
+            final url = typed.isEmpty ? AppConfig.defaultServerUrl : AppConfig.normalizeServer(typed);
+            if (url.isEmpty) {
+              setDialog(() => result = 'This is not an address. Example: 192.168.1.25');
+              return;
+            }
+            setDialog(() {
+              testing = true;
+              result = 'Testing $url …';
+            });
+            final ok = await ServerCheck.reachable(url);
+            if (!dialogContext.mounted) return; // the window was closed during the test
+            final text = ok
+                ? 'Connected to $url'
+                : 'Not reachable: $url. Same Wi-Fi? Server running? Firewall open?';
+            setDialog(() {
+              testing = false;
+              result = text;
+            });
+            Speaker.instance.say(ok ? 'Connected.' : 'Not reachable.', priority: SpeechPriority.answer);
+          }
+
+          return AlertDialog(
+            title: const Text('AI server address'),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('The laptop running the AI server, on the same Wi-Fi or hotspot as this phone. '
+                      'Leave empty on the emulator.'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: input,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Address',
+                      hintText: '192.168.1.25',
+                      helperText: 'http:// and :8000 are added by themselves',
+                    ),
+                  ),
+                  if (result != null) ...[
+                    const SizedBox(height: 12),
+                    Semantics(liveRegion: true, child: Text(result!)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: testing ? null : test, child: const Text('Test')),
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+              TextButton(
+                onPressed: () {
+                  final typed = input.text.trim();
+                  if (typed.isNotEmpty && AppConfig.normalizeServer(typed).isEmpty) {
+                    setDialog(() => result = 'This is not an address. Example: 192.168.1.25');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(typed);
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    // (input is not disposed here: the closing window may still use it for a moment.)
+    if (saved == null || !mounted) return; // Cancel
+    await _change(
+      () => AppSettings.serverUrl = saved,
+      'AI server address',
+      saved.isEmpty ? 'default' : AppConfig.normalizeServer(saved),
     );
   }
 

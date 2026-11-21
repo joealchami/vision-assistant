@@ -1,4 +1,4 @@
-# Firebase structure (version 1.5)
+# Firebase structure (version 1.6)
 
 ## Firestore
 
@@ -6,7 +6,8 @@
 users/{uid}
     name, email, createdAt, lastSeenAt
     settings: { language, speed, receiveBy, vibration, askMode, detail, alerts, haptics,
-                intervalSec, askBeforeStartingCamera, letFamilyWatch, setupDone, morseSpeed }
+                intervalSec, askBeforeStartingCamera, letFamilyWatch, setupDone, morseSpeed,
+                serverUrl }
     family: [ ]     (old, not used: family access is in invites/ and access/ below)
 
 users/{uid}/sessions/{sessionId}
@@ -45,7 +46,8 @@ access/{ownerUid}_{memberUid}         (step 6.5) created when the invited person
 
 Settings values: `language` en/ar/fr · `speed` slow/normal/fast · `receiveBy` voice/vibration/both
 (`vibration` = receiveBy is not voice) · `askMode` doubleTap/holdButton/volumeButton · `detail` short/detailed ·
-`intervalSec` 0 (off), 2, 3, 5 · `morseSpeed` slow/normal/fast · the others are true/false.
+`intervalSec` 0 (off), 2, 3, 5 · `morseSpeed` slow/normal/fast · `serverUrl` the AI server for a real phone,
+e.g. `http://192.168.1.25:8000` ('' = the emulator's `http://10.0.2.2:8000`, step 6.10) · the others are true/false.
 
 `sessionId` is the start time, e.g. `2026-10-17_14-20-05`, so sessions sort by date naturally.
 A new session starts each time the camera opens, including after the app comes back from the background.
@@ -55,8 +57,9 @@ A session counts as **live** on the web only if `live == true` **and** `lastAt` 
 
 ## Storage
 
-Not used. No photo and no recording is ever saved (privacy): only the live picture
-above, which is replaced every time and deleted. Spoken audio is not stored.
+Not used. Decision 4.10: **no image and no recording is ever stored**, not by the server, the app
+or the dashboard. The only picture is the live-watching frame above: it exists only while someone
+watches, is replaced every time and is deleted when nobody watches or the session ends.
 
 ## Who writes
 
