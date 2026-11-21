@@ -92,6 +92,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Semantics(
                   button: true,
                   label: 'Back to live',
+                  onTap: () => Navigator.of(context).pop(false), // TalkBack double-tap (step 6.12)
+                  excludeSemantics: true,
                   child: SizedBox(
                     width: 56,
                     height: 56,
@@ -274,6 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       button: true,
       label: 'AI server address. ${custom.isEmpty ? 'Default, for the emulator' : custom}. For setup.',
       excludeSemantics: true,
+      onTap: _editServer, // TalkBack double-tap
       child: Material(
         color: AppColors.gray100,
         borderRadius: BorderRadius.circular(AppRadius.lg),

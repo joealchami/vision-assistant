@@ -108,7 +108,9 @@ class _EmailSignInScreenState extends State<EmailSignInScreen> {
                   child: ListView(
                     children: [
                       _label('Email'),
-                      TextField(
+                      Semantics(
+                        label: 'Email', // TalkBack: "Email, edit box" (step 6.12)
+                        child: TextField(
                         controller: _email,
                         enabled: !_busy,
                         keyboardType: TextInputType.emailAddress,
@@ -117,10 +119,13 @@ class _EmailSignInScreenState extends State<EmailSignInScreen> {
                         textInputAction: TextInputAction.next,
                         style: AppText.mBody.copyWith(fontSize: 19),
                         decoration: const InputDecoration(hintText: 'name@example.com'),
+                        ),
                       ),
                       const SizedBox(height: AppSpace.s5),
                       _label('Password'),
-                      TextField(
+                      Semantics(
+                        label: 'Password', // TalkBack: "Password, edit box"
+                        child: TextField(
                         controller: _password,
                         enabled: !_busy,
                         obscureText: !_showPassword,
@@ -134,6 +139,7 @@ class _EmailSignInScreenState extends State<EmailSignInScreen> {
                             icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
                             onPressed: () => setState(() => _showPassword = !_showPassword),
                           ),
+                        ),
                         ),
                       ),
                       const SizedBox(height: AppSpace.s2),

@@ -158,6 +158,8 @@ class _MorseScreenState extends State<MorseScreen> {
     return Semantics(
       button: true,
       label: 'Back to Settings',
+      onTap: () => Navigator.of(context).pop(), // TalkBack double-tap (step 6.12)
+      excludeSemantics: true,
       child: SizedBox(
         width: 56,
         height: 56,
@@ -223,6 +225,7 @@ class _MorseScreenState extends State<MorseScreen> {
             button: true,
             label: 'Letter $char, ${Morse.describe(Morse.codeOf(char)!)}',
             excludeSemantics: true,
+            onTap: () => _play(char, spoken: char), // TalkBack double-tap
             child: SizedBox(
               width: 56,
               height: 56,

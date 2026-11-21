@@ -60,6 +60,7 @@ class OptionChoice<T> extends StatelessWidget {
       button: true,
       label: '$title, $label',
       excludeSemantics: true,
+      onTap: () => onChanged(option), // TalkBack double-tap (the label hides the button's own tap)
       child: SizedBox(
         height: 52,
         child: TextButton(

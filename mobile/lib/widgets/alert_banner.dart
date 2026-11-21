@@ -33,8 +33,9 @@ class AlertBanner extends StatelessWidget {
     final isStop = level == AlertLevel.stop;
     final heading = title ?? (isStop ? 'Stop' : 'Careful');
 
+    // Not a liveRegion: the app already speaks every alert itself, and TalkBack
+    // reading it too would talk over it (step 6.12). It is still read when touched.
     return Semantics(
-      liveRegion: true,
       container: true,
       label: '$heading. $message',
       child: ExcludeSemantics(

@@ -44,6 +44,7 @@ class AskModeChoice extends StatelessWidget {
       button: true,
       label: 'To ask a question, $label',
       excludeSemantics: true,
+      onTap: () => onChanged(mode), // TalkBack double-tap (the label hides the button's own tap)
       child: SizedBox(
         height: 56,
         child: TextButton(

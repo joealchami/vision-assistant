@@ -17,6 +17,7 @@ class AnswerSheet extends StatelessWidget {
     this.question,
     this.askLabel = 'Ask a question',
     this.hint = 'Tap: describe · Double-tap: ask · Shake: repeat',
+    this.onRepeat,
   });
 
   /// The spoken description or answer, word for word.
@@ -30,8 +31,17 @@ class AnswerSheet extends StatelessWidget {
   final String hint;
   final VoidCallback onAsk;
 
+  /// Hear the answer again (tap the text, or double-tap it with TalkBack).
+  final VoidCallback? onRepeat;
+
   @override
   Widget build(BuildContext context) {
+    // TalkBack (or another screen reader) is on: taps work differently, so the
+    // hint says how to do each thing with it (step 6.12).
+    final screenReader = MediaQuery.accessibleNavigationOf(context);
+    final shownHint = screenReader
+        ? 'Double-tap the camera: describe · Ask button: ask · Shake: repeat'
+        : hint;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(AppSpace.s5, 22, AppSpace.s5, AppSpace.s8),
@@ -71,9 +81,14 @@ class AnswerSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          // liveRegion: screen readers announce new text automatically.
+          // Not a liveRegion: the app already speaks every answer itself, and
+          // TalkBack reading it too would talk over it (step 6.12).
           Semantics(
-            liveRegion: true,
+            container: true,
+            label: text,
+            onTap: onRepeat,
+            onTapHint: onRepeat == null ? null : 'hear it again',
+            excludeSemantics: true,
             child: Text(text, style: AppText.mAnswer.copyWith(color: AppColors.navy)),
           ),
           const SizedBox(height: AppSpace.s4),
@@ -85,7 +100,7 @@ class AnswerSheet extends StatelessWidget {
           ),
           const SizedBox(height: AppSpace.s4),
           Text(
-            hint,
+            shownHint,
             textAlign: TextAlign.center,
             style: AppText.mCaption.copyWith(color: AppColors.muted),
           ),

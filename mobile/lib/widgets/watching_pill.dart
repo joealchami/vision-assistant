@@ -19,8 +19,10 @@ class WatchingPill extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: '$viewerName is watching live. Tap to stop sharing.',
+      label: '$viewerName is watching live',
+      onTapHint: 'stop sharing',
       excludeSemantics: true,
+      onTap: onStop, // TalkBack double-tap
       child: Material(
         color: AppColors.sun,
         borderRadius: BorderRadius.circular(AppRadius.pill),

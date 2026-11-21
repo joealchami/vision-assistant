@@ -697,8 +697,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           // ---------- The live camera + object boxes. Tap = describe now ----------
           Positioned.fill(
             child: Semantics(
-              label: 'Live camera view. Tap to describe now.',
+              label: 'Live camera',
               button: true,
+              onTap: cameraOn ? _onTap : null, // TalkBack: double-tap = describe now
+              onTapHint: 'describe what is in front of you',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: cameraOn ? _onTap : null,
@@ -764,6 +766,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 text: _text,
                 status: _status,
                 onAsk: _askPressed, // a simple tap works in every mode
+                onRepeat: _repeatLast, // TalkBack: double-tap the answer = hear it again
               ),
             ),
           ),
@@ -778,6 +781,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return Semantics(
       button: true,
       label: 'Test question',
+      onTap: _askTestQuestion,
+      excludeSemantics: true,
       child: SizedBox(
         width: 56,
         height: 56,
@@ -799,6 +804,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return Semantics(
       button: true,
       label: 'Settings',
+      onTap: _openSettings, // TalkBack double-tap goes straight to the action (step 6.12)
+      excludeSemantics: true,
       child: SizedBox(
         width: 56,
         height: 56,
