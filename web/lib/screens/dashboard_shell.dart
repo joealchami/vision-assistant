@@ -11,9 +11,10 @@ import 'live_page.dart';
 import 'overview_page.dart';
 import 'sessions_page.dart';
 import 'settings_page.dart';
+import 'stats_page.dart';
 
 /// The pages of the side menu.
-enum DashboardPage { overview, live, sessions, settings }
+enum DashboardPage { overview, live, sessions, stats, settings }
 
 /// Web design "Main": the navy side menu on the left, the page on the right.
 /// On a narrow window the menu moves into a drawer (the ☰ button).
@@ -107,6 +108,13 @@ class _DashboardShellState extends State<DashboardShell> {
               allowed: (profileSnap.data?['settings'] as Map<String, dynamic>?)?['letFamilyWatch'] != false,
             ),
           DashboardPage.sessions => SessionsPage(
+              uid: _uid,
+              sessions: sessions,
+              loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
+            ),
+          DashboardPage.stats => StatsPage(
+              uid: _uid,
+              name: name,
               sessions: sessions,
               loading: !sessionsSnap.hasData && !sessionsSnap.hasError,
             ),
@@ -204,6 +212,7 @@ class _Menu extends StatelessWidget {
             _item(DashboardPage.overview, 'Overview', Icons.home_outlined),
             if (liveNow || selected == DashboardPage.live) _liveItem(),
             _item(DashboardPage.sessions, 'Sessions', AppIcons.sessions),
+            _item(DashboardPage.stats, 'Stats', Icons.insights_outlined),
             if (isOwner) _item(DashboardPage.settings, 'Settings', AppIcons.settings),
             const Spacer(),
             Container(

@@ -110,6 +110,51 @@ class LiveFrame {
   }
 }
 
+/// One line of a session's history (step 6.8, written by the phone):
+/// users/{uid}/sessions/{id}/events/{eventId}
+class SessionEvent {
+  const SessionEvent({
+    required this.id,
+    required this.type,
+    required this.time,
+    required this.text,
+    required this.question,
+    required this.alertLevel,
+    required this.objects,
+    required this.serverMs,
+  });
+
+  final String id;
+  final String type; // "description" | "question" | "alert"
+  final DateTime? time;
+  final String text; // what the user was told
+  final String? question; // questions only: what Whisper heard
+  final String? alertLevel; // alerts only: "stop" | "careful"
+  final List<Map<String, dynamic>> objects; // name, position, distance_m, hazard
+  final int? serverMs; // how long the AI took
+
+  bool get isAlert => type == 'alert';
+  bool get isQuestion => type == 'question';
+  bool get isDescription => type == 'description';
+
+  factory SessionEvent.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const {};
+    final phone = d['phoneTime'];
+    final server = d['time'];
+    return SessionEvent(
+      id: doc.id,
+      type: d['type'] as String? ?? 'description',
+      // The phone's time is always there (the server time arrives a moment later).
+      time: phone is Timestamp ? phone.toDate() : (server is Timestamp ? server.toDate() : null),
+      text: d['text'] as String? ?? '',
+      question: d['question'] as String?,
+      alertLevel: d['alertLevel'] as String?,
+      objects: [for (final o in (d['objects'] as List? ?? const [])) Map<String, dynamic>.from(o as Map)],
+      serverMs: (d['serverMs'] as num?)?.toInt(),
+    );
+  }
+}
+
 /// The date ranges of the Overview page.
 enum DateRange {
   week('Last 7 days', 7),
@@ -179,6 +224,30 @@ class DashboardData {
       .doc('now')
       .snapshots()
       .map(LiveFrame.fromDoc);
+
+  /// One session, live (the details window keeps its numbers up to date).
+  static Stream<SessionInfo> sessionOf(String uid, String sessionId) =>
+      profile(uid).collection('sessions').doc(sessionId).snapshots().map(SessionInfo.fromDoc);
+
+  static CollectionReference<Map<String, dynamic>> _events(String uid, String sessionId) =>
+      profile(uid).collection('sessions').doc(sessionId).collection('events');
+
+  /// The history of one session, in order (step 6.9). Live: a session that is
+  /// still running adds lines by itself.
+  static Stream<List<SessionEvent>> eventsOf(String uid, String sessionId) => _events(uid, sessionId)
+      .orderBy('phoneTime')
+      .limit(2000)
+      .snapshots()
+      .map((q) => [for (final doc in q.docs) SessionEvent.fromDoc(doc)]);
+
+  /// The events of several sessions at once, for the Stats page (step 6.9).
+  static Future<List<SessionEvent>> eventsOfSessions(String uid, List<String> sessionIds) async {
+    final lists = await Future.wait([
+      for (final id in sessionIds)
+        _events(uid, id).limit(2000).get().then((q) => [for (final doc in q.docs) SessionEvent.fromDoc(doc)]),
+    ]);
+    return [for (final list in lists) ...list];
+  }
 
   /// All sessions, newest first (the 500 most recent are more than enough here).
   static Stream<List<SessionInfo>> sessionsOf(String uid) => profile(uid)

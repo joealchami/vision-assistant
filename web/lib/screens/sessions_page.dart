@@ -6,15 +6,17 @@ import '../services/dashboard_data.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/format.dart';
+import '../widgets/session_details.dart';
 
 /// Web design "Sessions": every time the app was opened, newest first,
 /// with search, filters and pages of 10. "Open" shows the details.
 ///
-/// Search looks in the last sentence of each session for now. When the server
-/// saves every event (step 5.6), it will search everything that was said.
+/// Search looks in the last sentence of each session. "Open" shows the full
+/// timeline of the session (step 6.9).
 class SessionsPage extends StatefulWidget {
-  const SessionsPage({super.key, required this.sessions, required this.loading});
+  const SessionsPage({super.key, required this.uid, required this.sessions, required this.loading});
 
+  final String uid; // the account shown (own or family): where the events are
   final List<SessionInfo> sessions; // newest first, live from Firestore
   final bool loading;
 
@@ -317,52 +319,6 @@ class _SessionsPageState extends State<SessionsPage> {
 
   // ---------------------------------------------------------------- details
 
-  /// The full timeline of a session needs the server's events (step 5.6).
-  /// Until then, "Open" shows everything the phone saved about it.
-  void _openSession(SessionInfo s) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(Format.span(s.startedAt, s.endedAt), style: AppText.wSection.copyWith(color: AppColors.navy)),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _detail('Status', s.isLiveNow ? 'Live now' : 'Ended'),
-              _detail('Length', Format.length(s.length)),
-              _detail('Descriptions', '${s.descriptions}'),
-              _detail('Questions', '${s.questions}'),
-              _detail('Alerts', '${s.alerts}'),
-              _detail('Language', Format.language(s.language)),
-              _detail('Phone', s.device),
-              _detail('Last sentence', s.lastText ?? '–'),
-              _detail('Session id', s.id),
-              const SizedBox(height: 12),
-              Text(
-                'The full timeline (every description, question and alert) comes when the server saves events.',
-                style: AppText.wSmall.copyWith(color: AppColors.muted),
-              ),
-            ],
-          ),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
-      ),
-    );
-  }
-
-  Widget _detail(String label, String value) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 130,
-              child: Text(label, style: AppText.wSmall.copyWith(color: AppColors.muted)),
-            ),
-            Expanded(child: SelectableText(value, style: AppText.wBody.copyWith(color: AppColors.charcoal))),
-          ],
-        ),
-      );
+  /// The summary and the full timeline of a session (step 6.9).
+  void _openSession(SessionInfo s) => SessionDetails.open(context, uid: widget.uid, session: s);
 }

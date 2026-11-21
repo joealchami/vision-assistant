@@ -37,6 +37,13 @@ class Format {
     return '${d.inHours} h ${_two(d.inMinutes % 60)} min';
   }
 
+  /// "80 cm", "3 m", "2.5 m" (distances from the AI)
+  static String meters(num m) {
+    if (m < 1) return '${(m * 100).round()} cm';
+    if (m < 10 && m != m.roundToDouble()) return '${m.toStringAsFixed(1)} m';
+    return '${m.round()} m';
+  }
+
   /// "1 alert", "2 alerts"
   static String count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
 

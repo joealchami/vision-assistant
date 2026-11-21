@@ -52,6 +52,15 @@ class DescribeResult {
         photoProblem: photoProblem,
       );
 
+  /// Until the server sends "photo_problem": a bad photo (too dark, finger on
+  /// the lens, blurry) is answered with NO objects and WITHOUT running depth
+  /// (timing_ms.depth = 0). A real "nothing in front of you" always runs depth.
+  static String? _photoProblemFrom(List<dynamic> objects, Map<String, dynamic>? timing) {
+    if (objects.isNotEmpty || timing == null) return null;
+    final depthMs = timing['depth'];
+    return depthMs is num && depthMs == 0 ? 'photo' : null;
+  }
+
   factory DescribeResult.fromJson(Map<String, dynamic> json) {
     final alert = json['alert'] as Map<String, dynamic>?;
     final objects = (json['objects'] as List? ?? const []);
@@ -68,7 +77,7 @@ class DescribeResult {
         for (final o in objects) Map<String, dynamic>.from(o as Map),
       ],
       serverMs: (timing?['total'] as num?)?.round(),
-      photoProblem: json['photo_problem'] as String?,
+      photoProblem: json['photo_problem'] as String? ?? _photoProblemFrom(objects, timing),
     );
   }
 }
