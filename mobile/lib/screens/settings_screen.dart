@@ -197,6 +197,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _vibrationModeCard(),
             _gap,
             OptionSwitch(
+              title: 'Keep pictures for replay',
+              hint: 'One small picture per description, deleted after 7 days. Off: no picture is ever kept.',
+              value: AppSettings.keepPictures,
+              onChanged: (v) => _change(() => AppSettings.keepPictures = v, 'Keep pictures for replay', _onOff(v)),
+            ),
+            _gap,
+            OptionSwitch(
+              title: 'Record session video',
+              hint: 'A picture every photo, played as a video on the website. Deleted after 7 days.',
+              value: AppSettings.recordVideo,
+              onChanged: (v) => _change(() => AppSettings.recordVideo = v, 'Record session video', _onOff(v)),
+            ),
+            _gap,
+            OptionSwitch(
               title: 'Let family watch live',
               hint: 'You hear who starts watching',
               value: AppSettings.letFamilyWatch,

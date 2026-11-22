@@ -4,6 +4,8 @@ import '../services/dashboard_data.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'format.dart';
+import 'replay_view.dart';
+import 'video_view.dart';
 
 /// What the timeline shows (the buttons above it).
 enum _Show { all, alerts, questions, descriptions }
@@ -154,6 +156,8 @@ class _SessionDetailsState extends State<SessionDetails> {
               spacing: 8,
               runSpacing: 8,
               children: [
+                _replayButton(all),
+                if (s.hasFrames) _videoButton(),
                 _choice(_Show.all, 'Everything (${all.length})'),
                 _choice(_Show.alerts, 'Alerts (${all.where((e) => e.isAlert).length})'),
                 _choice(_Show.questions, 'Questions (${all.where((e) => e.isQuestion).length})'),
@@ -177,6 +181,35 @@ class _SessionDetailsState extends State<SessionDetails> {
       },
     );
   }
+
+  /// Replay the session like watching it live again (step 6.13).
+  Widget _replayButton(List<SessionEvent> all) {
+    final pictures = all.where((e) => e.image != null).length;
+    return TextButton.icon(
+      onPressed: () => ReplayView.open(context, events: all, language: s.language),
+      icon: const Icon(Icons.play_circle_fill),
+      label: Text(pictures == 0 ? 'Replay' : 'Replay ($pictures pictures)'),
+      style: TextButton.styleFrom(
+        backgroundColor: AppColors.teal,
+        foregroundColor: AppColors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  /// The session video, if the phone recorded one (step 6.13b).
+  Widget _videoButton() => TextButton.icon(
+        onPressed: () => VideoView.open(context, uid: widget.uid, session: s),
+        icon: const Icon(Icons.movie_outlined),
+        label: const Text('Video'),
+        style: TextButton.styleFrom(
+          backgroundColor: AppColors.navy,
+          foregroundColor: AppColors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
 
   Widget _choice(_Show value, String label) {
     final on = _show == value;

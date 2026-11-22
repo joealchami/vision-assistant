@@ -136,6 +136,9 @@ class LiveShare {
 
   /// 640 px photo -> 480 px, quality 65 (about 30 KB): small enough for a
   /// Firestore document, sharp enough to see. Returns (jpeg, width, height).
+  /// Also used for the replay pictures (step 6.13).
+  static (Uint8List, int, int) thumbnail(Uint8List jpeg) => _thumbnail(jpeg);
+
   static (Uint8List, int, int) _thumbnail(Uint8List jpeg) {
     final image = img.decodeJpg(jpeg);
     if (image == null) return (jpeg, 0, 0);

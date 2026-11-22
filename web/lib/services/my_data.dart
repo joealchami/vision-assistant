@@ -71,7 +71,7 @@ class MyData {
     final sessions = await DashboardData.profile(uid).collection('sessions').get();
     var done = 0;
     for (final s in sessions.docs) {
-      for (final sub in const ['events', 'watchers', 'live']) {
+      for (final sub in const ['events', 'frames', 'watchers', 'live']) {
         await _deleteAll(await s.reference.collection(sub).get());
       }
       await s.reference.delete();

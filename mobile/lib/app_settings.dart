@@ -53,6 +53,16 @@ class AppSettings {
   /// Empty = the emulator address (AppConfig.defaultServerUrl).
   static String serverUrl = '';
 
+  /// Keep one small picture with each saved description/alert/answer, so the
+  /// session can be replayed on the web (step 6.13). OFF by default (privacy);
+  /// pictures older than 7 days are deleted by themselves.
+  static bool keepPictures = false;
+
+  /// Record a "video" of each session: one small picture of EVERY photo
+  /// (about every 2 s) with its boxes and sentence, played as a video on the
+  /// web (step 6.13b). OFF by default; deleted after 7 days.
+  static bool recordVideo = false;
+
   /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
   static bool get vibrationMode => receiveBy != ReceiveBy.voice;
 
@@ -75,6 +85,8 @@ class AppSettings {
         'setupDone': setupDone,
         'morseSpeed': morseSpeed.name,
         'serverUrl': serverUrl,
+        'keepPictures': keepPictures,
+        'recordVideo': recordVideo,
       };
 
   /// Reads the settings saved in Firestore. Anything missing keeps its default.
@@ -94,6 +106,8 @@ class AppSettings {
     setupDone = map['setupDone'] as bool? ?? setupDone;
     morseSpeed = _byName(MorseSpeed.values, map['morseSpeed'], morseSpeed);
     serverUrl = map['serverUrl'] as String? ?? serverUrl;
+    keepPictures = map['keepPictures'] as bool? ?? keepPictures;
+    recordVideo = map['recordVideo'] as bool? ?? recordVideo;
   }
 
   /// Back to the defaults (used after Sign out, so the next user starts clean).
@@ -111,6 +125,8 @@ class AppSettings {
     setupDone = false;
     morseSpeed = MorseSpeed.slow;
     serverUrl = '';
+    keepPictures = false;
+    recordVideo = false;
   }
 
   static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {

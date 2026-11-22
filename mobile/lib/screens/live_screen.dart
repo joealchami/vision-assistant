@@ -76,6 +76,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _listening = false; // recording the question
   bool _thinking = false; // the question is on its way to the server
   Future<Uint8List?>? _questionPhoto; // the photo taken when the question started
+  Uint8List? _resultPhoto; // the photo of the description being shown (kept for replay if allowed, step 6.13)
 
   // ---------- Repeat (step 6.7): shake the phone, or tap the answer ----------
   String? _lastSaid; // the last description / alert / answer given
@@ -244,6 +245,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       // Someone watching on the web? Send them the picture now, without
       // waiting for the AI (step 6.5e).
       LiveShare.instance.sendPhoto(photo);
+      _resultPhoto = photo;
 
       // 3. Ask the server.
       final result = await DescribeApi.describe(
@@ -255,6 +257,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       oneMoment?.cancel();
       if (!mounted) return;
       _showResult(result, trigger: trigger);
+      // "Record session video" on: one frame of the video for every photo (step 6.13b).
+      SessionStore.addFrame(photo, result);
       // ...then the sentence, the alert and the boxes for that picture.
       unawaited(LiveShare.instance.sendResult(result));
     } on ServerProblem catch (problem) {
@@ -303,7 +307,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // Count each NEW description once in Firebase (not the repeats), and add
     // it to the session's history (step 6.8). Photo advice is not counted.
     if (!badPhoto && result.alertLevel == null && (result.sceneChanged || trigger == 'tap' || hadAlert)) {
-      SessionStore.countDescription(result.text, objects: result.rawObjects, serverMs: result.serverMs);
+      SessionStore.countDescription(
+        result.text,
+        objects: result.rawObjects,
+        serverMs: result.serverMs,
+        photo: _resultPhoto,
+      );
     }
 
     setState(() {
@@ -331,6 +340,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           level: result.alertLevel!.name, // "stop" or "careful"
           objects: result.rawObjects,
           serverMs: result.serverMs,
+          photo: _resultPhoto,
         );
         final isStop = result.alertLevel == AlertLevel.stop;
         // In vibration mode the Morse message starts with the same long buzz,
@@ -605,7 +615,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         _text = answer.text;
         _status = answer.question.isEmpty ? 'Answer · $_givenBy' : 'You asked: "${answer.question}"';
       });
-      if (answer.understood) SessionStore.countQuestion(answer.question, answer.text, serverMs: answer.serverMs);
+      if (answer.understood) {
+        SessionStore.countQuestion(answer.question, answer.text, serverMs: answer.serverMs, photo: photo);
+      }
       // Not understood: in Morse just "AGAIN" (ask again), not the whole sentence.
       unawaited(_tell(answer.text, morse: answer.understood ? _morseForAnswer(answer.text) : 'AGAIN', remember: true));
     } on ServerProblem catch (problem) {

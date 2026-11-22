@@ -41,6 +41,8 @@ class _SettingsPageState extends State<SettingsPage> {
     'letFamilyWatch': true,
     'morseSpeed': 'slow',
     'serverUrl': '',
+    'keepPictures': false,
+    'recordVideo': false,
   };
 
   late final Stream<Map<String, dynamic>?> _profile = DashboardData.profileOf(widget.uid);
@@ -272,6 +274,20 @@ class _SettingsPageState extends State<SettingsPage> {
               [
                 _switch('Allow family to watch live', 'You can turn it off at any time', 'letFamilyWatch',
                     get('letFamilyWatch')),
+                _switch(
+                  'Keep pictures for replay',
+                  'One small picture per description, so Sessions -> Replay shows what the camera saw. '
+                      'Deleted after 7 days. Off: no picture is ever kept.',
+                  'keepPictures',
+                  get('keepPictures'),
+                ),
+                _switch(
+                  'Record session video',
+                  'A picture of every photo (about every 2 s), played as a video in Sessions -> Video. '
+                      'Deleted after 7 days. Uses more data.',
+                  'recordVideo',
+                  get('recordVideo'),
+                ),
               ],
             ),
           ],

@@ -1,4 +1,4 @@
-# Firebase structure (version 1.6)
+# Firebase structure (version 1.8)
 
 ## Firestore
 
@@ -7,7 +7,7 @@ users/{uid}
     name, email, createdAt, lastSeenAt
     settings: { language, speed, receiveBy, vibration, askMode, detail, alerts, haptics,
                 intervalSec, askBeforeStartingCamera, letFamilyWatch, setupDone, morseSpeed,
-                serverUrl }
+                serverUrl, keepPictures, recordVideo }
     family: [ ]     (old, not used: family access is in invites/ and access/ below)
 
 users/{uid}/sessions/{sessionId}
@@ -16,6 +16,12 @@ users/{uid}/sessions/{sessionId}
     lastAt          updated at least every 30 s while live (heartbeat)
     lastText        the last sentence spoken (for "Watch live" on the web)
     counts: { descriptions, questions, alerts }
+    hasImages       true while some events keep a replay picture (step 6.13)
+    hasFrames       true while the session has a video (step 6.13b)
+
+users/{uid}/sessions/{sessionId}/frames/{frameId}       (step 6.13b, ONLY if settings.recordVideo)
+    image, width, height (480 px JPEG), time, phoneTime, text, alertLevel, alertText,
+    photoProblem, objects (with box)   one per photo (about every 2 s), deleted after 7 days
 
 users/{uid}/sessions/{sessionId}/watchers/{memberUid}   (step 6.5c)
     name, since     someone watching this session live on the web (deleted when they leave)
@@ -33,7 +39,9 @@ users/{uid}/sessions/{sessionId}/events/{eventId}      (step 6.8, written by the
     text            the sentence that was given (spoken and/or Morse)
     question        only for type "question": what Whisper heard
     alertLevel      only for type "alert": "stop" | "careful"
-    objects: [ { name, position, distance_m, hazard } ]   at most 10, no boxes
+    objects: [ { name, position, distance_m, hazard, box } ]   at most 10
+    image, width, height, hasImage   ONLY if settings.keepPictures is on (step 6.13):
+                    one 480 px JPEG (about 30 KB) for the web Replay, removed after 7 days
     serverMs        how long the AI server took (timing_ms.total)
     one event per NEW description (not the repeats), per alert, per understood question
 
@@ -57,8 +65,9 @@ A session counts as **live** on the web only if `live == true` **and** `lastAt` 
 
 ## Storage
 
-Not used. Decision 4.10: **no image and no recording is ever stored**, not by the server, the app
-or the dashboard. The only picture is the live-watching frame above: it exists only while someone
+Not used. Decision 4.10 (updated in step 6.13): **no recording is ever stored, and no image unless
+the user turns on "Keep pictures for replay"** (off by default). Then each event keeps one small
+picture for 7 days, deleted by the phone at the next session start. The server stores nothing. The only picture is the live-watching frame above: it exists only while someone
 watches, is replaced every time and is deleted when nobody watches or the session ends.
 
 ## Who writes

@@ -17,6 +17,7 @@ class SessionInfo {
     required this.descriptions,
     required this.questions,
     required this.alerts,
+    this.hasFrames = false,
   });
 
   final String id; // "2026-11-07_20-56-10"
@@ -30,6 +31,9 @@ class SessionInfo {
   final int descriptions;
   final int questions;
   final int alerts;
+
+  /// The phone recorded a session video ("Record session video", step 6.13b).
+  final bool hasFrames;
 
   /// Live = the phone says so AND it gave a sign of life in the last 60 s.
   /// (If the app was killed without closing the session, lastAt gets old.)
@@ -62,6 +66,7 @@ class SessionInfo {
       descriptions: (counts['descriptions'] as num?)?.toInt() ?? 0,
       questions: (counts['questions'] as num?)?.toInt() ?? 0,
       alerts: (counts['alerts'] as num?)?.toInt() ?? 0,
+      hasFrames: data['hasFrames'] as bool? ?? false,
     );
   }
 
@@ -122,6 +127,9 @@ class SessionEvent {
     required this.alertLevel,
     required this.objects,
     required this.serverMs,
+    this.image,
+    this.width = 0,
+    this.height = 0,
   });
 
   final String id;
@@ -132,6 +140,11 @@ class SessionEvent {
   final String? alertLevel; // alerts only: "stop" | "careful"
   final List<Map<String, dynamic>> objects; // name, position, distance_m, hazard
   final int? serverMs; // how long the AI took
+
+  /// The small picture, only if "Keep pictures for replay" was on (step 6.13).
+  final Uint8List? image;
+  final int width;
+  final int height;
 
   bool get isAlert => type == 'alert';
   bool get isQuestion => type == 'question';
@@ -151,6 +164,46 @@ class SessionEvent {
       alertLevel: d['alertLevel'] as String?,
       objects: [for (final o in (d['objects'] as List? ?? const [])) Map<String, dynamic>.from(o as Map)],
       serverMs: (d['serverMs'] as num?)?.toInt(),
+      image: d['image'] is Blob ? (d['image'] as Blob).bytes : null,
+      width: (d['width'] as num?)?.toInt() ?? 0,
+      height: (d['height'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// One picture of a session video (step 6.13b): users/{uid}/sessions/{id}/frames/{frameId}
+class VideoFrame {
+  const VideoFrame({
+    required this.time,
+    required this.image,
+    required this.width,
+    required this.height,
+    required this.text,
+    required this.alertLevel,
+    required this.objects,
+  });
+
+  final DateTime time;
+  final Uint8List image;
+  final int width;
+  final int height;
+  final String text; // what the app said for this photo
+  final String? alertLevel; // "stop" | "careful" | null
+  final List<Map<String, dynamic>> objects; // with box [l, t, r, b]
+
+  static VideoFrame? fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? const {};
+    final image = d['image'];
+    final phone = d['phoneTime'];
+    if (image is! Blob || phone is! Timestamp) return null;
+    return VideoFrame(
+      time: phone.toDate(),
+      image: image.bytes,
+      width: (d['width'] as num?)?.toInt() ?? 0,
+      height: (d['height'] as num?)?.toInt() ?? 0,
+      text: d['text'] as String? ?? '',
+      alertLevel: d['alertLevel'] as String?,
+      objects: [for (final o in (d['objects'] as List? ?? const [])) Map<String, dynamic>.from(o as Map)],
     );
   }
 }
@@ -239,6 +292,18 @@ class DashboardData {
       .limit(2000)
       .snapshots()
       .map((q) => [for (final doc in q.docs) SessionEvent.fromDoc(doc)]);
+
+  /// All the pictures of a session video, in order (step 6.13b).
+  static Future<List<VideoFrame>> framesOf(String uid, String sessionId) async {
+    final q = await profile(uid)
+        .collection('sessions')
+        .doc(sessionId)
+        .collection('frames')
+        .orderBy('phoneTime')
+        .limit(3000)
+        .get();
+    return q.docs.map(VideoFrame.fromDoc).whereType<VideoFrame>().toList();
+  }
 
   /// The events of several sessions at once, for the Stats page (step 6.9).
   static Future<List<SessionEvent>> eventsOfSessions(String uid, List<String> sessionIds) async {
