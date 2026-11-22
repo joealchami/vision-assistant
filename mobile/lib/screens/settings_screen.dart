@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
 import '../config.dart';
 import '../services/auth_service.dart';
+import '../services/command_api.dart';
 import '../services/server_check.dart';
 import '../services/settings_store.dart';
 import '../settings_labels.dart';
@@ -12,6 +15,7 @@ import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
 import '../voice/morse.dart';
 import '../voice/speaker.dart';
+import '../voice/voice_control.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/ask_mode_choice.dart';
 import '../widgets/option_choice.dart';
@@ -34,10 +38,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late int _lastInterval =
       SettingsLabels.intervals.contains(AppSettings.describeEverySec) ? AppSettings.describeEverySec : 2;
 
+  /// Voice control in Settings (step 6.14): "back", "speak Arabic", "faster", "help".
+  late final VoiceControl _voice = VoiceControl(screen: 'settings', sessionId: () => 'settings', onResult: _onVoice);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _say(PromptId.settingsOpen));
+    _voice.start();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_voice.dispose());
+    super.dispose();
+  }
+
+  Future<void> _onVoice(CommandResult r) async {
+    if (!mounted) return;
+    final newLanguage = r.intent == 'set_language' ? r.value : (r.languageChanged ? r.language : null);
+    if (newLanguage != null && newLanguage != AppSettings.language.name) {
+      AppLanguage? language;
+      for (final l in AppLanguage.values) {
+        if (l.name == newLanguage) language = l;
+      }
+      if (language != null) {
+        setState(() => AppSettings.language = language!);
+        SettingsStore.save();
+        await Speaker.instance.configure(language: language, speed: AppSettings.speechSpeed);
+        _say(PromptId.voiceLanguage);
+      }
+    }
+    switch (r.intent) {
+      case 'close_settings' || 'start_camera':
+        if (mounted) Navigator.of(context).pop(false); // back to the camera
+      case 'faster' || 'slower':
+        final speeds = SpeechSpeed.values;
+        final i = AppSettings.speechSpeed.index + (r.intent == 'faster' ? 1 : -1);
+        setState(() => AppSettings.speechSpeed = speeds[i.clamp(0, speeds.length - 1)]);
+        SettingsStore.save();
+        await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
+        _say(r.intent == 'faster' ? PromptId.voiceFaster : PromptId.voiceSlower);
+      case 'help':
+        _say(PromptId.voiceHelp);
+      default:
+        break;
+    }
   }
 
   void _say(String promptId, [Map<String, String> values = const {}]) {
@@ -195,6 +241,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             _gap,
             _vibrationModeCard(),
+            _gap,
+            OptionSwitch(
+              title: 'Voice control',
+              hint: 'Talk to the app without pressing anything: "repeat", "speak Arabic", "where is the door?"',
+              value: AppSettings.voiceControl,
+              onChanged: (v) => _change(() => AppSettings.voiceControl = v, 'Voice control', _onOff(v)),
+            ),
             _gap,
             OptionSwitch(
               title: 'Keep pictures for replay',

@@ -7,7 +7,7 @@ users/{uid}
     name, email, createdAt, lastSeenAt
     settings: { language, speed, receiveBy, vibration, askMode, detail, alerts, haptics,
                 intervalSec, askBeforeStartingCamera, letFamilyWatch, setupDone, morseSpeed,
-                serverUrl, keepPictures, recordVideo }
+                serverUrl, keepPictures, recordVideo, voiceControl }
     family: [ ]     (old, not used: family access is in invites/ and access/ below)
 
 users/{uid}/sessions/{sessionId}

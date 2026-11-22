@@ -43,6 +43,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'serverUrl': '',
     'keepPictures': false,
     'recordVideo': false,
+    'voiceControl': true,
   };
 
   late final Stream<Map<String, dynamic>?> _profile = DashboardData.profileOf(widget.uid);
@@ -274,6 +275,12 @@ class _SettingsPageState extends State<SettingsPage> {
               [
                 _switch('Allow family to watch live', 'You can turn it off at any time', 'letFamilyWatch',
                     get('letFamilyWatch')),
+                _switch(
+                  'Voice control',
+                  'Talk to the phone app without pressing anything: "repeat", "speak Arabic", "where is the door?"',
+                  'voiceControl',
+                  get('voiceControl'),
+                ),
                 _switch(
                   'Keep pictures for replay',
                   'One small picture per description, so Sessions -> Replay shows what the camera saw. '

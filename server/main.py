@@ -14,6 +14,7 @@ Answers follow docs/api-contract.md, so nothing changes for the app.
 import asyncio
 import io
 import time
+from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -22,6 +23,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 
 import asker
+import commands
 import depth
 import detector
 import light
@@ -401,3 +403,119 @@ async def ask(
         "reason": None,
         "timing_ms": {"whisper": whisper_ms, "vision": vision_ms, "total": total_ms},
     }
+
+
+# =====================================================================
+# Step 6.14: voice control. The user talks to the app without any button.
+# =====================================================================
+
+ARABIC_LETTERS = set("ابتثجحخدذرزسشصضطظعغفقكلمنهويءآأإةى")
+
+
+def looks_arabic(text: str) -> bool:
+    return sum(ch in ARABIC_LETTERS for ch in text) >= 2
+
+
+async def answer_question(photo, question: str, intent: str, wanted, language: str, session_id: str):
+    """The same answer as /ask (steps 2 and 3 of /ask), for a question heard by /command."""
+    if intent == "read":
+        if session_id not in reading_page:
+            start_reading_page(session_id, photo)
+        return READING_PAGE[language]
+    objects = await run_in_threadpool(detector.detect, photo)
+    dmap = await run_in_threadpool(depth.depth_map, photo)
+    depth.add_distances(objects, dmap)
+    detector.update_hazards(objects)
+    light.add_colours(photo, objects)
+    alert = detector.build_alert(objects, language, depth.closest_in_front(dmap))
+    sign_text = None
+    remembered = None
+    if intent == "sign":
+        signs = [o for o in objects if o["name"] == "sign"]
+        if signs:
+            sign_text = known_sign(session_id, signs) or await read_and_remember(session_id, photo, signs)
+            not_said_yet.discard(session_id)
+        else:
+            remembered = last_sign(session_id)
+    return asker.answer(intent, wanted, objects, alert, sign_text, language, remembered)
+
+
+@app.post("/command")
+async def command(
+    audio: UploadFile = File(...),
+    language: str = Form(...),               # the app's language now
+    session_id: str = Form(...),
+    screen: str = Form("live"),              # "start" | "live" | "settings"
+    image: Optional[UploadFile] = File(None),  # the photo at that moment (live screen only)
+):
+    """What did the user say to the app?
+
+    Answer: {heard, language, language_changed, intent, value, text, timing_ms}
+      intent: start_camera | stop_camera | repeat | open_settings | close_settings |
+              set_language (value en/ar/fr) | faster | slower | help | question | none
+      language: the language the user spoke (the app switches to it when language_changed)
+      text: the answer to a question (with the photo), else ""
+    """
+    start = time.perf_counter()
+    check_language(language)
+    sound = await audio.read()
+    if not sound:
+        raise error(400, "bad_audio", "The recording is empty.")
+
+    # 1) Whisper, letting it guess the language (Arabic? English? French?)
+    whisper_start = time.perf_counter()
+    try:
+        heard, spoken, sure = await run_in_threadpool(listener.transcribe_detect, io.BytesIO(sound))
+        if looks_arabic(heard):
+            spoken = "ar"
+        understood = bool(commands.understand_command(heard)[0] or asker.understand(heard)[0])
+        if spoken not in LANGUAGES or (spoken != language and sure < 0.6 and not understood):
+            # Not sure and not understood: listen ONCE more, with the app's language as a hint.
+            # (Most of the time the first listening is enough: Whisper runs only once.)
+            spoken = language
+            heard, _ = await run_in_threadpool(listener.transcribe, io.BytesIO(sound), language)
+    except Exception:
+        raise error(400, "bad_audio", "This recording could not be read.")
+    whisper_ms = elapsed_ms(whisper_start)
+
+    def reply(intent, value=None, text="", lang=None):
+        lang = lang or spoken
+        total_ms = elapsed_ms(start)
+        print(f"/command ({screen})  \"{heard}\" [{lang}] -> {intent} {value or ''} · "
+              f"whisper {whisper_ms} ms · total {total_ms} ms")
+        return {
+            "heard": heard,
+            "language": lang,
+            "language_changed": intent != "none" and lang != language,
+            "intent": intent,
+            "value": value,
+            "text": text,
+            "timing_ms": {"whisper": whisper_ms, "total": total_ms},
+        }
+
+    if len(heard.strip()) < 2:
+        return reply("none", lang=language)
+
+    # 2) A command? ("repeat", "speak Arabic", "faster", "settings"...)
+    intent, value = commands.understand_command(heard)
+    if intent == "set_language":
+        return reply("set_language", value, lang=value)   # answer in the language asked for
+    if intent:
+        return reply(intent)
+
+    # 3) A question? ("where is the door?") -> answered with the photo, like /ask
+    q_intent, wanted = asker.understand(heard)
+    if q_intent is None:
+        return reply("none", lang=language)                # people talking nearby: ignore
+    if wanted:
+        last_asked_of_session[session_id] = wanted
+    elif q_intent in ("where", "far"):
+        wanted = last_asked_of_session.get(session_id)
+    if image is None:
+        return reply("question")                           # no photo (start screen): the app opens the camera
+    photo = open_photo(await image.read())
+    problem = await run_in_threadpool(quality.check, photo)
+    if problem:
+        return reply("question", text=quality.ADVICE[problem][spoken])
+    text = await answer_question(photo, heard, q_intent, wanted, spoken, session_id)
+    return reply("question", text=text)

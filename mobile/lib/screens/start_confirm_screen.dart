@@ -1,16 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
+import '../services/command_api.dart';
+import '../services/settings_store.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
 import '../theme/app_text.dart';
 import '../voice/speaker.dart';
+import '../voice/voice_control.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/big_button.dart';
 
 /// Design screen 4c. Only shown when "Ask before starting the camera"
 /// is ON in Settings (it is OFF by default).
+///
+/// Step 6.14: a blind user cannot look for the Start button, so the app says
+/// "Say start, or tap anywhere": the WHOLE screen is the button, and saying
+/// "start" / "يلا" / "démarre" (or any question) opens the camera too.
 class StartConfirmScreen extends StatefulWidget {
   const StartConfirmScreen({super.key, required this.onStart});
 
@@ -21,23 +30,75 @@ class StartConfirmScreen extends StatefulWidget {
 }
 
 class _StartConfirmScreenState extends State<StartConfirmScreen> {
+  // Any sentence opens the camera at once (no server): "start", "يلا", "démarre"...
+  late final VoiceControl _voice =
+      VoiceControl(screen: 'start', sessionId: () => 'start', onResult: _onVoice, askServer: false);
+  bool _started = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
-      await Speaker.instance.say(
+      await _askToStart();
+      _voice.start(); // after the question, so it does not hear itself
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_voice.dispose());
+    super.dispose();
+  }
+
+  Future<void> _askToStart() => Speaker.instance.say(
         VoicePrompts.get(PromptId.startCameraAsk, AppSettings.language),
         priority: SpeechPriority.answer,
       );
-    });
+
+  void _start() {
+    if (_started) return;
+    _started = true;
+    unawaited(_voice.dispose()); // the live screen listens for itself
+    widget.onStart();
+  }
+
+  Future<void> _onVoice(CommandResult r) async {
+    final newLanguage = r.intent == 'set_language' ? r.value : (r.languageChanged ? r.language : null);
+    if (newLanguage != null && newLanguage != AppSettings.language.name) {
+      for (final l in AppLanguage.values) {
+        if (l.name == newLanguage) AppSettings.language = l;
+      }
+      SettingsStore.save();
+      await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
+      await Speaker.instance.say(
+        VoicePrompts.get(PromptId.voiceLanguage, AppSettings.language),
+        priority: SpeechPriority.answer,
+      );
+      if (r.intent == 'set_language') {
+        await _askToStart(); // the question again, in the new language
+        return;
+      }
+    }
+    switch (r.intent) {
+      case 'start_camera' || 'question':
+        _start();
+      case 'help':
+        await _askToStart();
+      default:
+        break;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.navy,
-      body: Column(
+      // The whole screen is the Start button (step 6.14).
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _start,
+        child: Column(
         children: [
           Expanded(
             child: SafeArea(
@@ -90,7 +151,7 @@ class _StartConfirmScreenState extends State<StartConfirmScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  BigButton(label: 'Start', variant: BigButtonVariant.hero, onPressed: widget.onStart),
+                  BigButton(label: 'Start', variant: BigButtonVariant.hero, onPressed: _start),
                   const SizedBox(height: AppSpace.s3),
                   Text(
                     'Turn this question off in Settings: "Ask before starting the camera"',
@@ -102,6 +163,7 @@ class _StartConfirmScreenState extends State<StartConfirmScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

@@ -28,8 +28,17 @@ class Speaker {
   String? _lastDescription;
   String? _lastSpoken;
   int _token = 0;
+  int _count = 0; // how many sentences were started (voice control, step 6.14)
 
   bool get isSpeaking => _current != null;
+
+  /// Goes up each time the app starts saying something. Voice control throws
+  /// away a recording made while this changed: it would contain the app's own voice.
+  int get spokenCount => _count;
+
+  /// True while the user is talking to the app (voice control): descriptions
+  /// wait, so the app does not talk over the user. Alerts are still spoken.
+  bool quiet = false;
   String? get lastSpoken => _lastSpoken;
 
   Future<void> configure({required AppLanguage language, SpeechSpeed speed = SpeechSpeed.normal}) async {
@@ -47,6 +56,7 @@ class Speaker {
   /// Returns true when it was spoken, false when it was skipped.
   Future<bool> say(String text, {SpeechPriority priority = SpeechPriority.description}) async {
     if (priority == SpeechPriority.description) {
+      if (quiet) return false; // the user is talking to the app
       if (isSpeaking) return false; // never interrupt
       if (text == _lastDescription) return false; // scene has not changed
       _lastDescription = text;
@@ -57,6 +67,7 @@ class Speaker {
     if (isSpeaking) await _tts.stop();
 
     final myToken = ++_token;
+    _count++;
     _current = priority;
     _lastSpoken = text;
     await _tts.speak(text);

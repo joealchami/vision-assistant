@@ -63,6 +63,11 @@ class AppSettings {
   /// web (step 6.13b). OFF by default; deleted after 7 days.
   static bool recordVideo = false;
 
+  /// Talk to the app without pressing anything (step 6.14): "repeat",
+  /// "speak Arabic", "where is the door?"... ON by default: the app is for
+  /// blind users, who cannot look for buttons. Nothing is recorded or stored.
+  static bool voiceControl = true;
+
   /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
   static bool get vibrationMode => receiveBy != ReceiveBy.voice;
 
@@ -87,6 +92,7 @@ class AppSettings {
         'serverUrl': serverUrl,
         'keepPictures': keepPictures,
         'recordVideo': recordVideo,
+        'voiceControl': voiceControl,
       };
 
   /// Reads the settings saved in Firestore. Anything missing keeps its default.
@@ -108,6 +114,7 @@ class AppSettings {
     serverUrl = map['serverUrl'] as String? ?? serverUrl;
     keepPictures = map['keepPictures'] as bool? ?? keepPictures;
     recordVideo = map['recordVideo'] as bool? ?? recordVideo;
+    voiceControl = map['voiceControl'] as bool? ?? voiceControl;
   }
 
   /// Back to the defaults (used after Sign out, so the next user starts clean).
@@ -127,6 +134,7 @@ class AppSettings {
     serverUrl = '';
     keepPictures = false;
     recordVideo = false;
+    voiceControl = true;
   }
 
   static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {

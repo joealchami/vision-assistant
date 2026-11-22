@@ -33,6 +33,22 @@ def transcribe(audio, language=None):
     return text, info.language
 
 
+def transcribe_detect(audio):
+    """Step 6.14 (voice control): Whisper guesses the language by itself.
+    Returns (text, language, how sure 0..1). Used by /command to switch the app
+    to the language the user speaks (for example Arabic) without any button."""
+    segments, info = model.transcribe(
+        audio,
+        language=None,
+        beam_size=1,
+        vad_filter=True,
+        without_timestamps=True,
+        condition_on_previous_text=False,
+    )
+    text = " ".join(s.text.strip() for s in segments).strip()
+    return text, info.language, float(info.language_probability or 0)
+
+
 def warm_up():
     """The first transcription is always slow: do one on 1 second of silence at startup."""
     segments, _ = model.transcribe(np.zeros(16000, dtype=np.float32), language="en",

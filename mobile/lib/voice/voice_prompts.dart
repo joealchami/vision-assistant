@@ -77,6 +77,14 @@ class PromptId {
   static const settingsOpen = 'SETTINGS_OPEN';
   static const settingChanged = 'SETTING_CHANGED';
   static const signedOut = 'SIGNED_OUT';
+
+  // Voice control (step 6.14)
+  static const voiceLanguage = 'VOICE_LANGUAGE';
+  static const voiceFaster = 'VOICE_FASTER';
+  static const voiceSlower = 'VOICE_SLOWER';
+  static const voicePaused = 'VOICE_PAUSED';
+  static const voiceResumed = 'VOICE_RESUMED';
+  static const voiceHelp = 'VOICE_HELP';
 }
 
 class VoicePrompts {
@@ -284,9 +292,9 @@ class VoicePrompts {
       AppLanguage.fr: "La caméra est désactivée pour cette application. Touchez Ouvrir les réglages du téléphone en bas, puis activez la caméra. Revenez ensuite dans l'application.",
     },
     PromptId.startCameraAsk: {
-      AppLanguage.en: 'Start the camera? Tap Start at the bottom.',
-      AppLanguage.ar: 'هل تريد تشغيل الكاميرا؟ انقر على "ابدأ" في الأسفل.',
-      AppLanguage.fr: 'Démarrer la caméra ? Touchez Démarrer en bas.',
+      AppLanguage.en: 'Start the camera? Say start, or tap anywhere on the screen.',
+      AppLanguage.ar: 'بدك تشغّل الكاميرا؟ قول يلا، أو اكبس بأي مكان على الشاشة.',
+      AppLanguage.fr: "Démarrer la caméra ? Dites démarre, ou touchez l'écran n'importe où.",
     },
     PromptId.microphoneOff: {
       AppLanguage.en: 'The microphone is off, so questions by voice are not available. You can turn it on in the phone settings.',
@@ -307,6 +315,39 @@ class VoicePrompts {
       AppLanguage.en: 'Signed out.',
       AppLanguage.ar: 'تم تسجيل الخروج.',
       AppLanguage.fr: 'Déconnecté.',
+    },
+    PromptId.voiceLanguage: {
+      AppLanguage.en: 'OK, I will speak English with you.',
+      AppLanguage.ar: 'حاضر، رح احكي معك بالعربي.',
+      AppLanguage.fr: 'D\'accord, je vous parle en français.',
+    },
+    PromptId.voiceFaster: {
+      AppLanguage.en: 'I will speak faster.',
+      AppLanguage.ar: 'رح احكي أسرع.',
+      AppLanguage.fr: 'Je parle plus vite.',
+    },
+    PromptId.voiceSlower: {
+      AppLanguage.en: 'I will speak slower.',
+      AppLanguage.ar: 'رح احكي على مهل.',
+      AppLanguage.fr: 'Je parle plus lentement.',
+    },
+    PromptId.voicePaused: {
+      AppLanguage.en: 'Paused. Say start to continue.',
+      AppLanguage.ar: 'وقّفت. قول يلا لكمّل.',
+      AppLanguage.fr: 'En pause. Dites démarre pour continuer.',
+    },
+    PromptId.voiceResumed: {
+      AppLanguage.en: 'Camera on.',
+      AppLanguage.ar: 'رجعت الكاميرا.',
+      AppLanguage.fr: 'Caméra activée.',
+    },
+    PromptId.voiceHelp: {
+      AppLanguage.en: 'You can say: what is in front of me, where is the door, repeat, faster, slower, '
+          'speak Arabic, settings, or stop. You can also ask any question.',
+      AppLanguage.ar: 'فيك تقول: شو في قدامي، وين الباب، عيد، أسرع، شوي شوي، حاكيني انكليزي، '
+          'الإعدادات، أو وقّف. وفيك تسأل أي سؤال.',
+      AppLanguage.fr: 'Vous pouvez dire : qu\'est-ce qu\'il y a devant moi, où est la porte, répète, '
+          'plus vite, moins vite, parle anglais, réglages ou arrête. Vous pouvez aussi poser une question.',
     },
   };
 

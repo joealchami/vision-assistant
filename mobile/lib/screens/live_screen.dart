@@ -13,10 +13,12 @@ import '../app_settings.dart';
 import '../config.dart';
 import '../services/ask_api.dart';
 import '../services/auth_service.dart';
+import '../services/command_api.dart';
 import '../services/describe_api.dart';
 import '../services/live_share.dart';
 import '../services/photo_tools.dart';
 import '../services/session_store.dart';
+import '../services/settings_store.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_sizes.dart';
@@ -26,6 +28,7 @@ import '../voice/morse.dart';
 import '../voice/morse_teller.dart';
 import '../voice/question_recorder.dart';
 import '../voice/speaker.dart';
+import '../voice/voice_control.dart';
 import '../voice/voice_prompts.dart';
 import '../widgets/alert_banner.dart';
 import '../widgets/answer_sheet.dart';
@@ -78,6 +81,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   Future<Uint8List?>? _questionPhoto; // the photo taken when the question started
   Uint8List? _resultPhoto; // the photo of the description being shown (kept for replay if allowed, step 6.13)
 
+  // ---------- Voice control (step 6.14): talk to the app, no button ----------
+  VoiceControl? _voice;
+  bool _pausedByVoice = false; // the user said "stop": no automatic descriptions until "start"
+
   // ---------- Repeat (step 6.7): shake the phone, or tap the answer ----------
   String? _lastSaid; // the last description / alert / answer given
   String? _lastMorse;
@@ -112,6 +119,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _shakeSub?.cancel();
     _stopLoop();
     SessionStore.end(); // the camera closes: the session ends in Firebase
+    unawaited(_voice?.dispose());
     unawaited(_recorder.dispose());
     _camera?.dispose();
     Speaker.instance.stop();
@@ -130,6 +138,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final camera = _camera;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _stopLoop();
+      unawaited(_voice?.pause()); // never listen in the background
       SessionStore.end(); // app in the background: this session is over
       if (camera != null) {
         _camera = null;
@@ -176,7 +185,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       SessionStore.start(_sessionId);
       // Live watching (step 6.5d): say who starts watching from the web.
       LiveShare.instance.start(_sessionId, onFamilyJoined: _familyJoined);
+      _pausedByVoice = false; // a new session always starts describing
       _startLoop();
+      _startVoice();
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
     }
@@ -191,6 +202,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void _startLoop() {
     _everyTwoSeconds?.cancel();
     _everyTwoSeconds = null;
+    if (_pausedByVoice) return; // the user said "stop" (step 6.14)
     final seconds = AppSettings.describeEverySec;
     if (seconds <= 0) return;
     _everyTwoSeconds = Timer.periodic(Duration(seconds: seconds), (_) => _describe(trigger: 'auto'));
@@ -513,6 +525,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   Future<void> _startQuestion({required bool autoStop}) async {
     if (_starting || _listening || _thinking || _camera == null) return;
     _starting = true; // a second press now must not start a second recording
+    await _voice?.pause(); // one microphone at a time (step 6.14)
     _stopLoop(); // no descriptions while the user speaks
     await Speaker.instance.stop(); // the microphone must not hear the app
     await MorseTeller.instance.stop();
@@ -529,6 +542,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (!started) {
       unawaited(_tell(_prompt(PromptId.microphoneOff)));
       _startLoop();
+      _voice?.resume();
       return;
     }
     _questionPhoto = _photoForQuestion(); // what is in front of the user now
@@ -644,8 +658,99 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       }
     } finally {
       _thinking = false;
-      if (mounted) _startLoop();
+      if (mounted) {
+        _startLoop();
+        _voice?.resume(); // listening for voice commands again (step 6.14)
+      }
     }
+  }
+
+  // =====================================================================
+  // Voice control (step 6.14): "repeat", "speak Arabic", "where is the door?"...
+  // =====================================================================
+
+  void _startVoice() {
+    if (!AppSettings.voiceControl) return;
+    _voice ??= VoiceControl(
+      screen: 'live',
+      sessionId: () => _sessionId,
+      photo: _photoForQuestion, // so a question is answered about what is in front now
+      onResult: _onVoice,
+      // The user started talking: the photos and detection go on (safety), only
+      // the descriptions wait to be spoken (Speaker.quiet), so the app does not talk over the user.
+      onUserSpeaking: () {
+        if (mounted) setState(() => _status = 'Listening to you…');
+      },
+      onUserDone: () {
+        if (!mounted || _starting || _listening || _thinking) return;
+        setState(() => _status = _pausedByVoice ? 'Paused · say "start" to continue' : _autoStatus);
+      },
+    );
+    _voice!.resume();
+  }
+
+  Future<void> _onVoice(CommandResult r) async {
+    if (!mounted || _starting || _listening || _thinking) return;
+
+    // The user speaks another language, or asked for one: switch first.
+    final newLanguage = r.intent == 'set_language' ? r.value : (r.languageChanged ? r.language : null);
+    if (newLanguage != null && newLanguage != AppSettings.language.name) {
+      await _switchLanguage(newLanguage);
+    }
+
+    switch (r.intent) {
+      case 'question':
+        if (r.text.isEmpty) return;
+        setState(() {
+          _text = r.text;
+          _status = 'You asked: "${r.heard}"';
+        });
+        SessionStore.countQuestion(r.heard, r.text);
+        unawaited(_tell(r.text, morse: _morseForAnswer(r.text), remember: true));
+      case 'repeat':
+        _repeatLast();
+      case 'open_settings':
+        unawaited(_openSettings());
+      case 'stop_camera':
+        _pausedByVoice = true;
+        _stopLoop();
+        await Speaker.instance.stop();
+        setState(() => _status = 'Paused · say "start" to continue');
+        unawaited(_tell(_prompt(PromptId.voicePaused), morse: 'STOP'));
+      case 'start_camera':
+        if (!_pausedByVoice) return;
+        _pausedByVoice = false;
+        setState(() => _status = _autoStatus);
+        await _tell(_prompt(PromptId.voiceResumed), morse: 'OK');
+        _startLoop();
+        unawaited(_describe(trigger: 'tap'));
+      case 'faster' || 'slower':
+        final speeds = SpeechSpeed.values;
+        final i = AppSettings.speechSpeed.index + (r.intent == 'faster' ? 1 : -1);
+        AppSettings.speechSpeed = speeds[i.clamp(0, speeds.length - 1)];
+        SettingsStore.save();
+        await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);
+        unawaited(_tell(_prompt(r.intent == 'faster' ? PromptId.voiceFaster : PromptId.voiceSlower)));
+      case 'help':
+        unawaited(_tell(_prompt(PromptId.voiceHelp), morse: 'HELP'));
+      case 'set_language':
+        break; // already done above
+      default:
+        break;
+    }
+  }
+
+  /// "Speak Arabic", or the user simply spoke Arabic: the whole app switches (and saves it).
+  Future<void> _switchLanguage(String code) async {
+    AppLanguage? language;
+    for (final l in AppLanguage.values) {
+      if (l.name == code) language = l;
+    }
+    if (language == null) return;
+    AppSettings.language = language;
+    SettingsStore.save(); // the web Settings page shows it too
+    await Speaker.instance.configure(language: language, speed: AppSettings.speechSpeed);
+    await _tell(_prompt(PromptId.voiceLanguage), morse: 'OK');
   }
 
   /// A short Morse version of an answer: its first 3 meaningful words.
@@ -858,6 +963,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   /// then applies the new settings.
   Future<void> _openSettings() async {
     _stopLoop();
+    await _voice?.pause(); // Settings listens for itself (step 6.14)
     await Speaker.instance.stop();
     await MorseTeller.instance.stop();
     if (!mounted) return;
@@ -872,6 +978,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
     setState(() => _status = _autoStatus); // e.g. "Auto · every 3 seconds"
     _startLoop();
+    if (AppSettings.voiceControl) {
+      _startVoice();
+    } else {
+      unawaited(_voice?.dispose()); // turned off in Settings
+      _voice = null;
+    }
   }
 
   Widget _livePill(bool cameraOn) {
