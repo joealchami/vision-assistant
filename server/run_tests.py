@@ -18,7 +18,7 @@ import uuid
 SERVER = "http://localhost:8000"
 RUN = str(int(time.time()))[-5:]   # a new session id every run, so nothing is remembered
                                    # from the last run (the server keeps signs per session)
-DESK = pathlib.Path.home() / "Desktop"
+DESK = pathlib.Path.home() / "Desktop" / "images multi"
 LINES = []
 PASSED = FAILED = SKIPPED = 0
 

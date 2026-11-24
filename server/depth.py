@@ -2,6 +2,7 @@
 
 Test alone:  python depth.py "C:\\path\\to\\photo.jpg"
 """
+import os
 import sys
 import time
 
@@ -17,6 +18,15 @@ MODEL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
 # has about 4x fewer pixels, so it runs about 4x faster. Meters stay good enough for "about 1.5 m".
 DEPTH_SIZE = 266
 
+# Step 7.4: on a real phone the model says 2.0 m for a chair that is 1.0 m away. Measured
+# against a tape on four photos (1, 1.5, 2, 3 m): multiplying by 0.47 is the best single
+# correction. Tested at 266, 350, 434 and 518 px and with the Outdoor model: none of them
+# helped, so this is the model's own bias, not our resizing.
+# It is a setting because another phone's camera may need another number:
+#   PowerShell:  $env:DEPTH_SCALE="0.55"   before starting the server.
+# Known limit: beyond about 2 m the model barely separates distances at all.
+SCALE = float(os.getenv("DEPTH_SCALE", "0.47"))
+
 processor = AutoImageProcessor.from_pretrained(MODEL)
 model = AutoModelForDepthEstimation.from_pretrained(MODEL).eval()   # loaded once
 
@@ -27,7 +37,7 @@ def depth_map(image: Image.Image) -> np.ndarray:
                        return_tensors="pt")
     with torch.inference_mode():                     # no training: faster, less memory
         depth = model(**inputs).predicted_depth
-    return depth.squeeze().cpu().numpy()
+    return depth.squeeze().cpu().numpy() * SCALE
 
 
 def distance_of(depth: np.ndarray, box) -> float:
@@ -71,4 +81,4 @@ if __name__ == "__main__":
     for o in objects:
         print(f"{o['name']:<14} {o['position']:<7} about {o['distance_m']} m")
     print(f"Closest straight ahead: {closest_in_front(depth):.1f} m")
-    print(f"Depth time: {depth_ms} ms at {DEPTH_SIZE} px")
+    print(f"Depth time: {depth_ms} ms at {DEPTH_SIZE} px, scale {SCALE}")

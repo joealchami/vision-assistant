@@ -35,12 +35,16 @@ app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
 STILL = 0.04       # boxes moved less than 4% of the photo = the scene did not move
+MEMORY = 3           # how many recent photos a session remembers (step 7.3)
+SEEN_AT_LEAST = 2    # an object in this many of them is kept even when this photo misses it
+SAME_BOX = 0.15      # two boxes whose centres are this close are the same object
 SAME_SIGN = 0.10   # a sign box within 10% of the last one = the same sign
 
 SIGN_SAYS = asker.SIGN_SAYS
 READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…", "fr": "Je lis le panneau…"}
 
 # Per session: what was seen last, the last depth map, and the signs.
+recent_of_session: dict[str, list] = {}          # session_id -> the last MEMORY detections
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
 last_sign_of_session: dict[str, tuple] = {}      # session_id -> (sign box, text read, when)
@@ -105,6 +109,35 @@ def open_photo(data: bytes) -> Image.Image:
         return Image.open(io.BytesIO(data)).convert("RGB")
     except UnidentifiedImageError:
         raise error(400, "bad_image", "This is not a photo (JPEG or PNG).")
+
+
+def same_object(one, other) -> bool:
+    """The same thing in two photos: same name, and the middle of the box barely moved."""
+    if one["name"] != other["name"]:
+        return False
+    middle = lambda o: ((o["box"][0] + o["box"][2]) / 2, (o["box"][1] + o["box"][3]) / 2)
+    (x1, y1), (x2, y2) = middle(one), middle(other)
+    return abs(x1 - x2) <= SAME_BOX and abs(y1 - y2) <= SAME_BOX
+
+
+def steady(session_id: str, objects: list) -> list:
+    """Step 7.3: YOLO finds a chair in one photo and misses it in the next, so the user hears
+    "a chair", then "nothing", then "a chair". An object that was in at least SEEN_AT_LEAST of
+    the last MEMORY photos is kept even when this photo misses it.
+
+    Only what YOLO really saw is remembered, so an object brought back survives one photo and
+    then goes: it can never become a ghost that stays for ever."""
+    history = recent_of_session.get(session_id, [])
+    kept = list(objects)
+    if len(history) >= SEEN_AT_LEAST:
+        for candidate in history[-1]:
+            times = sum(1 for photo in history if any(same_object(candidate, o) for o in photo))
+            if times >= SEEN_AT_LEAST and not any(same_object(candidate, o) for o in kept):
+                back = dict(candidate)
+                back["remembered"] = True          # the app can ignore this field
+                kept.append(back)
+    recent_of_session[session_id] = (history + [[dict(o) for o in objects]])[-MEMORY:]
+    return kept
 
 
 def scene_signature(objects: list) -> list:
@@ -230,6 +263,8 @@ async def describe(
     # 1) YOLO: what + where
     yolo_start = time.perf_counter()
     objects = await run_in_threadpool(detector.detect, photo)
+    found_now = len(objects)
+    objects = steady(session_id, objects)           # step 7.3: keep a steady answer
     yolo_ms = elapsed_ms(yolo_start)
 
     # 1b) Nothing found: say "hold the phone still" only if the photo really is blurry (4.11).
@@ -297,8 +332,10 @@ async def describe(
         text += " " + extra
 
     total_ms = elapsed_ms(start)
-    print(f"/describe ({trigger})  yolo {yolo_ms} ms · depth {depth_ms} ms ({depth_mode}) · "
-          f"sign: {sign_mode} · total {total_ms} ms")
+    remembered = len(objects) - found_now
+    print(f"/describe ({trigger})  yolo {yolo_ms} ms ({found_now} found"
+          f"{f', {remembered} remembered' if remembered else ''}) · "
+          f"depth {depth_ms} ms ({depth_mode}) · sign: {sign_mode} · total {total_ms} ms")
 
     return {
         "text": text,

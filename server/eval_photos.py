@@ -18,24 +18,24 @@ from PIL import Image, ImageDraw
 import depth
 import detector
 
-FOLDER = pathlib.Path.home() / "Desktop" / "va_photos"
+FOLDER = pathlib.Path.home() / "Desktop" / "uni_photos"
 OUT = FOLDER / "out"
 
 EXPECTED = {
-    "01_stairs_down": ["stairs"],
-    "02_stairs_up": ["stairs"],
-    "03_front_door": ["door", "door"],
-    "04_open_doors_dining": ["door", "door", "table", "chair", "chair"],
-    "05_closed_door": ["door"],
-    "06_armchairs": ["couch", "couch", "couch"],
-    "07_dining_table": ["table", "chair", "chair", "chair", "chair", "chair"],
-    "08_window_chairs": ["chair", "chair"],
-    "09_sofa_set": ["couch", "couch", "table"],
-    "10_sofa_set2": ["couch", "couch", "table"],
-    "11_double_doors": ["door", "door", "door"],
-    "12_corridor": ["door"],
-    "13_kitchen_table": ["table", "chair", "chair", "chair", "chair"],
-    "14_door_living": ["door", "couch", "table", "chair"],
+    # Step 4.2b: the same test at the university, where the demo will happen.
+    "01_whiteboard_room": ["chair", "chair"],
+    "02_computer_lab_wide": ["table", "table", "table", "chair", "chair", "chair", "chair",
+                             "chair", "chair", "chair"],
+    "03_desk_computer": ["table", "table", "chair"],
+    "04_blue_chairs": ["table", "chair", "chair", "chair", "chair"],
+    "05_window_chairs": ["chair", "chair", "table"],
+    "06_door_cabinet_high": ["door"],
+    "07_room_door_board": ["door", "chair", "table"],
+    "08_room_door_board2": ["door", "chair", "table"],
+    "09_corridor_doors": ["door", "door", "door"],
+    "10_desk_chairs_window": ["table", "table", "chair", "chair", "chair", "chair", "chair"],
+    "11_classroom_desk": ["table", "table", "chair", "chair", "chair", "chair", "chair"],
+    "12_lab_screen_desk": ["table", "table", "chair", "chair"],
 }
 
 COLOURS = {"stairs": (255, 80, 80), "door": (80, 200, 255), "chair": (120, 255, 120),
