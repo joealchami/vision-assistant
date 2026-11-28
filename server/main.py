@@ -26,6 +26,7 @@ import asker
 import commands
 import depth
 import detector
+import faces as face_finder
 import light
 import listener
 import quality
@@ -262,6 +263,7 @@ async def describe(
         print(f"/describe ({trigger})  photo: {problem} · total {total_ms} ms")
         return {"text": quality.ADVICE[problem][language], "photo_problem": problem,
                 "scene_changed": True, "alert": None, "objects": [],
+                "faces": await run_in_threadpool(face_finder.find_faces, photo),   # step 6.15
                 "timing_ms": {"yolo": 0, "depth": 0, "total": total_ms}}
 
     # 1) YOLO: what + where
@@ -284,6 +286,7 @@ async def describe(
         print(f"/describe ({trigger})  yolo {yolo_ms} ms · photo: blurry · total {total_ms} ms")
         return {"text": quality.ADVICE["blurry"][language], "photo_problem": "blurry",
                 "scene_changed": True, "alert": None, "objects": [],
+                "faces": await run_in_threadpool(face_finder.find_faces, photo),   # step 6.15
                 "timing_ms": {"yolo": yolo_ms, "depth": 0, "total": total_ms}}
 
     # 2) Depth: how far. Reused if nothing moved since the last photo (safe: a box that
@@ -347,11 +350,18 @@ async def describe(
         scene_changed = False
     last_text_of_session[session_id] = text
 
+    # Step 6.15 (privacy): where the faces are, so the phone blurs them before saving any picture.
+    faces_start = time.perf_counter()
+    faces_found = await run_in_threadpool(face_finder.find_faces, photo)
+    faces_ms = elapsed_ms(faces_start)
+
     total_ms = elapsed_ms(start)
     remembered = len(objects) - found_now
     print(f"/describe ({trigger})  yolo {yolo_ms} ms ({found_now} found"
           f"{f', {remembered} remembered' if remembered else ''}) · "
-          f"depth {depth_ms} ms ({depth_mode}) · sign: {sign_mode} · total {total_ms} ms")
+          f"depth {depth_ms} ms ({depth_mode}) · sign: {sign_mode} · "
+          f"faces {len(faces_found) if faces_found is not None else 'not checked'} ({faces_ms} ms) · "
+          f"total {total_ms} ms")
 
     return {
         "text": text,
@@ -359,7 +369,8 @@ async def describe(
         "scene_changed": scene_changed,
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,
-        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "total": total_ms},
+        "faces": faces_found,              # step 6.15: [[l, t, r, b]] fractions, None = not checked
+        "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "faces": faces_ms, "total": total_ms},
     }
 
 

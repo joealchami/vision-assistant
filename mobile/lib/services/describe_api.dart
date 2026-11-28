@@ -19,6 +19,7 @@ class DescribeResult {
     this.rawObjects = const [],
     this.serverMs,
     this.photoProblem,
+    this.faces,
   });
 
   final String text; // "A door on your right, about 3 meters away."
@@ -40,6 +41,10 @@ class DescribeResult {
   /// Needs the server field "photo_problem"; without it the app works as before.
   final String? photoProblem;
 
+  /// Where the faces are, [left, top, right, bottom] as fractions (step 6.15).
+  /// null = the server did not check (an old server): then no picture is saved.
+  final List<List<double>>? faces;
+
   /// The same result without the alert ("Obstacle alerts" off in Settings).
   DescribeResult withoutAlert() => DescribeResult(
         text: text,
@@ -50,6 +55,7 @@ class DescribeResult {
         rawObjects: rawObjects,
         serverMs: serverMs,
         photoProblem: photoProblem,
+        faces: faces,
       );
 
   /// Until the server sends "photo_problem": a bad photo (too dark, finger on
@@ -78,6 +84,12 @@ class DescribeResult {
       ],
       serverMs: (timing?['total'] as num?)?.round(),
       photoProblem: json['photo_problem'] as String? ?? _photoProblemFrom(objects, timing),
+      faces: json['faces'] is List
+          ? [
+              for (final f in json['faces'] as List)
+                if (f is List && f.length == 4) [for (final v in f) (v as num).toDouble()],
+            ]
+          : null,
     );
   }
 }

@@ -10,6 +10,7 @@ import '../voice/speaker.dart';
 import '../voice/voice_prompts.dart';
 import 'auth_service.dart';
 import 'describe_api.dart';
+import 'privacy_blur.dart';
 import 'user_store.dart';
 
 /// Live watching from the web (step 6.5d).
@@ -31,8 +32,7 @@ class LiveShare {
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _watchersSub;
   final Map<String, DateTime?> _watchers = {}; // uid -> since
   bool _sending = false;
-  Future<void>? _photoUpload; // the picture of this photo cycle, while it uploads
-  bool _photoSent = false; // did this cycle's picture go out?
+  Uint8List? _pending; // the photo of this cycle, sent with its answer (faces blurred)
 
   bool get someoneWatching => _watchers.isNotEmpty;
 
@@ -65,56 +65,42 @@ class LiveShare {
     }, onError: (Object e) => debugPrint('Vision Assistant: watchers problem $e'));
   }
 
-  /// Step 1, right after the photo is taken: send the picture (only if someone
-  /// watches). The old sentence, alert and boxes are cleared: they belonged to
-  /// the previous picture.
+  /// Step 1, right after the photo is taken: remember it (only if someone watches).
+  /// It is sent with the answer, because the answer says where the faces are
+  /// and they must be blurred first (step 6.15).
   void sendPhoto(Uint8List photo) {
-    _photoSent = false;
-    final session = _session;
-    if (session == null || !someoneWatching || _sending) return;
-    _sending = true;
-    _photoSent = true;
-    _photoUpload = () async {
-      try {
-        final t = await compute(_thumbnail, photo); // off the main thread: the camera stays smooth
-        await session.collection('live').doc('now').set({
-          'image': Blob(t.$1),
-          'width': t.$2,
-          'height': t.$3,
-          'at': FieldValue.serverTimestamp(),
-          'text': null,
-          'alert': null,
-          'objects': [],
-          'language': AppSettings.language.name,
-        });
-      } catch (e) {
-        _photoSent = false;
-        debugPrint('Vision Assistant: live picture not sent ($e)');
-      } finally {
-        _sending = false;
-      }
-    }();
+    _pending = (_session != null && someoneWatching) ? photo : null;
   }
 
-  /// Step 2, when the server answers: add the sentence, the alert and the
-  /// objects (with their boxes) to the same picture.
+  /// Step 2, when the server answers: blur the faces, then send the picture
+  /// with the sentence, the alert and the objects (with their boxes).
   Future<void> sendResult(DescribeResult result) async {
     final session = _session;
-    if (session == null || !_photoSent) return;
-    await _photoUpload; // the picture must be there first
-    if (!_photoSent) return;
+    final photo = _pending;
+    _pending = null;
+    if (session == null || photo == null || _sending) return;
+    _sending = true;
     try {
-      await session.collection('live').doc('now').update({
+      final t = await PrivacyBlur.thumbnail(photo, faces: result.faces, objects: result.rawObjects);
+      if (t == null) return; // faces not checked: no picture
+      await session.collection('live').doc('now').set({
+        'image': Blob(t.$1),
+        'width': t.$2,
+        'height': t.$3,
+        'at': FieldValue.serverTimestamp(),
         'text': result.text,
         'alert': result.alertText == null
             ? null
             : {'level': result.alertLevel?.name, 'text': result.alertText},
         // As the server sent them: name, position, distance_m, box [l, t, r, b], hazard.
         'objects': result.rawObjects,
+        'language': AppSettings.language.name,
         'answeredAt': FieldValue.serverTimestamp(),
       });
     } catch (e) {
-      debugPrint('Vision Assistant: live answer not sent ($e)');
+      debugPrint('Vision Assistant: live picture not sent ($e)');
+    } finally {
+      _sending = false;
     }
   }
 

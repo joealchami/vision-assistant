@@ -324,6 +324,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         objects: result.rawObjects,
         serverMs: result.serverMs,
         photo: _resultPhoto,
+        faces: result.faces, // blurred before saving (step 6.15)
       );
     }
 
@@ -353,6 +354,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           objects: result.rawObjects,
           serverMs: result.serverMs,
           photo: _resultPhoto,
+          faces: result.faces,
         );
         final isStop = result.alertLevel == AlertLevel.stop;
         // In vibration mode the Morse message starts with the same long buzz,

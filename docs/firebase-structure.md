@@ -1,4 +1,4 @@
-# Firebase structure (version 1.8)
+# Firebase structure (version 1.9)
 
 ## Firestore
 
@@ -67,7 +67,15 @@ A session counts as **live** on the web only if `live == true` **and** `lastAt` 
 
 Not used. Decision 4.10 (updated in step 6.13): **no recording is ever stored, and no image unless
 the user turns on "Keep pictures for replay"** (off by default). Then each event keeps one small
-picture for 7 days, deleted by the phone at the next session start. The server stores nothing. The only picture is the live-watching frame above: it exists only while someone
+picture for 7 days, deleted by the phone at the next session start. The server stores nothing.
+
+**Faces are always blurred (step 6.15).** Every picture is prepared on the phone by
+`privacy_blur.dart` before it is saved (live/now, events.image, frames): the AI server finds
+the faces in every photo (`server/faces.py`, OpenCV YuNet) and sends them in /describe as
+"faces"; the phone adds the head of every "person" as a backup and pixelates those areas.
+If the server did not check the faces ("faces" missing or null), the picture is not saved at
+all. Question answers (/ask) have no face check, so a question never keeps a picture.
+So Firestore, the web Live/Replay/Video and downloaded videos never contain a clear face. The only picture is the live-watching frame above: it exists only while someone
 watches, is replaced every time and is deleted when nobody watches or the session ends.
 
 ## Who writes

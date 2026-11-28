@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../app_settings.dart';
 import 'auth_service.dart';
 import 'describe_api.dart';
+import 'privacy_blur.dart';
 import 'live_share.dart';
 import 'user_store.dart';
 
@@ -81,13 +82,15 @@ class SessionStore {
     List<Map<String, dynamic>> objects = const [],
     int? serverMs,
     Uint8List? photo, // kept only if "Keep pictures for replay" is on
+    List<List<double>>? faces, // from the server, blurred before saving (step 6.15)
   }) {
     _update({
       'counts.descriptions': FieldValue.increment(1),
       'lastText': text,
       'lastAt': FieldValue.serverTimestamp(),
     });
-    _addEvent({'type': 'description', 'text': text, 'objects': _small(objects), 'serverMs': serverMs}, photo: photo);
+    _addEvent({'type': 'description', 'text': text, 'objects': _small(objects), 'serverMs': serverMs},
+        photo: photo, faces: faces);
   }
 
   /// A spoken question and its answer (step 6.6).
@@ -108,6 +111,7 @@ class SessionStore {
     List<Map<String, dynamic>> objects = const [],
     int? serverMs,
     Uint8List? photo,
+    List<List<double>>? faces,
   }) {
     _update({
       'counts.alerts': FieldValue.increment(1),
@@ -120,12 +124,14 @@ class SessionStore {
       'alertLevel': level,
       'objects': _small(objects),
       'serverMs': serverMs,
-    }, photo: photo);
+    }, photo: photo, faces: faces);
   }
 
   /// One line of the session's history, read by the web timeline and Stats (step 6.8).
   /// The id is the time, so events sort by themselves: "14-20-07-123".
-  static void _addEvent(Map<String, Object?> data, {Uint8List? photo}) {
+  /// [faces]: where the server found faces. A question's answer has none, so a
+  /// question never keeps a picture (its faces were not checked, step 6.15).
+  static void _addEvent(Map<String, Object?> data, {Uint8List? photo, List<List<double>>? faces}) {
     final session = _current;
     if (session == null) return;
     final now = DateTime.now();
@@ -134,9 +140,11 @@ class SessionStore {
     final keepPicture = AppSettings.keepPictures && photo != null;
     _write(() async {
       final picture = <String, Object?>{};
-      if (keepPicture) {
-        // Off the main thread, so the camera stays smooth.
-        final (jpeg, width, height) = await compute(LiveShare.thumbnail, photo!);
+      final blurred = keepPicture
+          ? await PrivacyBlur.thumbnail(photo!, faces: faces, objects: _objectsOf(data)) // faces blurred (step 6.15)
+          : null;
+      if (blurred != null) {
+        final (jpeg, width, height) = blurred;
         picture.addAll({'image': Blob(jpeg), 'width': width, 'height': height, 'hasImage': true});
         if (!_markedHasImages) {
           _markedHasImages = true;
@@ -165,7 +173,10 @@ class SessionStore {
     final id = '${two(now.hour)}-${two(now.minute)}-${two(now.second)}-${now.millisecond.toString().padLeft(3, '0')}';
     _write(() async {
       try {
-        final (jpeg, width, height) = await compute(LiveShare.thumbnail, photo);
+        // Faces blurred on the phone first (step 6.15); no frame if they could not be checked.
+        final blurred = await PrivacyBlur.thumbnail(photo, faces: result.faces, objects: result.rawObjects);
+        if (blurred == null) return;
+        final (jpeg, width, height) = blurred;
         if (!_markedHasFrames) {
           _markedHasFrames = true;
           await session.update({'hasFrames': true}); // the web shows the Video button
@@ -235,6 +246,11 @@ class SessionStore {
       debugPrint('Vision Assistant: old pictures not deleted ($e)');
     }
   }
+
+  /// The objects of an event (with their boxes), for blurring the heads of people.
+  static List<Map<String, dynamic>> _objectsOf(Map<String, Object?> data) => [
+        for (final o in (data['objects'] as List? ?? const [])) Map<String, dynamic>.from(o as Map),
+      ];
 
   /// Only what the history needs, at most 10 objects. The box (4 numbers) is
   /// kept so the web replay can draw it on the picture (step 6.13).

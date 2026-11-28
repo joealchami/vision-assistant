@@ -81,6 +81,40 @@ class MyData {
     return done;
   }
 
+  /// Deletes every saved picture (replay pictures and session videos) but keeps
+  /// the history: the words, objects and times stay (step 6.15). Returns how many pictures.
+  static Future<int> deletePictures(String uid) async {
+    final sessions = await DashboardData.profile(uid).collection('sessions').get();
+    var removed = 0;
+    for (final s in sessions.docs) {
+      final frames = await s.reference.collection('frames').get();
+      await _deleteAll(frames);
+      removed += frames.docs.length;
+
+      final withImage = (await s.reference.collection('events').get())
+          .docs
+          .where((e) => e.data().containsKey('image'))
+          .toList();
+      for (var i = 0; i < withImage.length; i += 400) {
+        final batch = _db.batch();
+        for (final e in withImage.skip(i).take(400)) {
+          batch.update(e.reference, {
+            'image': FieldValue.delete(),
+            'width': FieldValue.delete(),
+            'height': FieldValue.delete(),
+            'hasImage': false,
+          });
+        }
+        await batch.commit();
+      }
+      removed += withImage.length;
+      if (frames.docs.isNotEmpty || withImage.isNotEmpty) {
+        await s.reference.update({'hasImages': false, 'hasFrames': false});
+      }
+    }
+    return removed;
+  }
+
   /// Deletes in groups of 400 (Firestore allows at most 500 changes per batch).
   static Future<void> _deleteAll(QuerySnapshot<Map<String, dynamic>> query) async {
     final docs = query.docs;

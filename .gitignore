@@ -44,3 +44,4 @@ server/test_results.txt
 mobile/assets/test/*.m4a
 web/.firebase/
 server/eval_results.txt
+server/face_yunet.onnx

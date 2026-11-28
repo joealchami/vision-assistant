@@ -27,8 +27,9 @@ class MyDataSection extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'No photo and no voice recording is ever stored: not on the phone, not on the server, '
-                  'not here. Only the words that were said and the names of objects.',
+                  'No voice recording is ever stored. Pictures are kept only if you turn on '
+                  '"Keep pictures for replay" or "Record session video", for 7 days, and every face '
+                  'in them is blurred on the phone before it is saved.',
                   style: AppText.wSmall.copyWith(color: AppColors.tealDark, height: 1.5),
                 ),
               ),
@@ -41,6 +42,8 @@ class MyDataSection extends StatelessWidget {
           runSpacing: 12,
           children: [
             _button(context, 'Download my data', Icons.download, AppColors.navy, () => _download(context)),
+            _button(context, 'Delete pictures and videos', Icons.hide_image_outlined, AppColors.red,
+                () => _deletePictures(context)),
             _button(context, 'Delete my history', Icons.delete_sweep_outlined, AppColors.red, () => _deleteHistory(context)),
             _button(context, 'Delete my account', Icons.person_off_outlined, AppColors.red, () => _deleteAccount(context),
                 filled: true),
@@ -82,6 +85,24 @@ class MyDataSection extends StatelessWidget {
       toast('Downloaded: vision-assistant-data-$today.json');
     } catch (e) {
       toast('Not downloaded: $e', error: true);
+    }
+  }
+
+  Future<void> _deletePictures(BuildContext context) async {
+    final ok = await _ask(
+      context,
+      title: 'Delete all pictures and videos?',
+      text: 'Every replay picture and session video will be deleted. The history (what was said, '
+          'the objects and the times) stays. This cannot be undone.',
+      action: 'Delete pictures',
+    );
+    if (!ok) return;
+    toast('Deleting pictures…');
+    try {
+      final n = await MyData.deletePictures(uid);
+      toast('Deleted $n pictures.');
+    } catch (e) {
+      toast('Not finished: $e', error: true);
     }
   }
 
