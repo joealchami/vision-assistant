@@ -35,7 +35,8 @@ app = FastAPI(title="Vision Assistant server", version="1")
 
 LANGUAGES = {"en", "ar", "fr"}
 STILL = 0.04       # boxes moved less than 4% of the photo = the scene did not move
-MEMORY = 3           # how many recent photos a session remembers (step 7.3)
+MEMORY = 4           # how many recent photos a session remembers (step 7.3; 3 -> 4 in 7.5,
+                     # a closed door was still flickering on the real phone)
 SEEN_AT_LEAST = 2    # an object in this many of them is kept even when this photo misses it
 SAME_BOX = 0.15      # two boxes whose centres are this close are the same object
 SAME_SIGN = 0.10   # a sign box within 10% of the last one = the same sign
@@ -44,6 +45,9 @@ SIGN_SAYS = asker.SIGN_SAYS
 READING = {"en": "Reading the sign…", "ar": "عم إقرا اليافطة…", "fr": "Je lis le panneau…"}
 
 # Per session: what was seen last, the last depth map, and the signs.
+SURE_WHEN_BLURRY = 0.50   # on a shaky photo, only objects YOLO is this sure about (step 7.5)
+
+last_text_of_session: dict[str, str] = {}        # what was said last, so we don't repeat it
 recent_of_session: dict[str, list] = {}          # session_id -> the last MEMORY detections
 last_scene_of_session: dict[str, list] = {}
 last_depth_of_session: dict[str, tuple] = {}     # session_id -> (objects, depth map)
@@ -267,8 +271,14 @@ async def describe(
     objects = steady(session_id, objects)           # step 7.3: keep a steady answer
     yolo_ms = elapsed_ms(yolo_start)
 
+    # 1a) Step 7.5: while walking, a blurred floor was reported as "a person, 50 cm". On a shaky
+    #     photo, keep only what YOLO is really sure about.
+    shaky = await run_in_threadpool(quality.looks_blurry, photo)
+    if shaky:
+        objects = [o for o in objects if o.get("confidence", 1) >= SURE_WHEN_BLURRY]
+
     # 1b) Nothing found: say "hold the phone still" only if the photo really is blurry (4.11).
-    if not objects and await run_in_threadpool(quality.looks_blurry, photo):
+    if not objects and shaky:
         last_scene_of_session[session_id] = []
         total_ms = elapsed_ms(start)
         print(f"/describe ({trigger})  yolo {yolo_ms} ms · photo: blurry · total {total_ms} ms")
@@ -330,6 +340,12 @@ async def describe(
             break
     if extra:
         text += " " + extra
+
+    # Step 7.5: the same sentence six times in a row is noise. If nothing changed in the
+    # words, tell the app so it can stay quiet.
+    if text == last_text_of_session.get(session_id):
+        scene_changed = False
+    last_text_of_session[session_id] = text
 
     total_ms = elapsed_ms(start)
     remembered = len(objects) - found_now

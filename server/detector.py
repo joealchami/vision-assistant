@@ -99,13 +99,17 @@ NOTHING = {"en": "Nothing detected.", "ar": "لا يوجد شيء أمامك.", 
 AND = {"en": " and ", "ar": " و", "fr": " et "}
 SEP = {"en": ", ", "ar": "، ", "fr": ", "}
 DIST = {"en": "about {} meters", "ar": "على بعد {} متر تقريبًا", "fr": "à environ {} mètres"}
+# Step 7.5: "about 1 meters" was wrong, and "0.5 meters" is clearer said in centimetres.
+DIST_CM = {"en": "about {} centimeters", "ar": "على بعد {} سم تقريبًا", "fr": "à environ {} centimètres"}
+DIST_ONE = {"en": "about 1 meter", "ar": "على بعد متر تقريبًا", "fr": "à environ 1 mètre"}
+DIST_TWO_AR = "على بعد مترين تقريبًا"      # Arabic has its own word for two
 
 STOP = {"en": "Stop! Stairs in front of you.",
         "ar": "قف! يوجد درج أمامك.",
         "fr": "Stop ! Escalier devant vous."}
-STOP_AT = {"en": "Stop! Stairs in front of you, about {} meters.",
-           "ar": "قف! يوجد درج أمامك على بعد {} متر تقريبًا.",
-           "fr": "Stop ! Escalier devant vous, à environ {} mètres."}
+STOP_AT = {"en": "Stop! Stairs in front of you, {}.",
+           "ar": "قف! يوجد درج أمامك، {}.",
+           "fr": "Stop ! Escalier devant vous, {}."}
 CAREFUL = {"en": "Careful: {} very close in front of you.",
            "ar": "انتبه: {} قريب جداً أمامك.",
            "fr": "Attention : {} très proche devant vous."}
@@ -116,6 +120,40 @@ WALL_TEXT = {"en": "Careful: something very close in front of you.",
 NEAR = 1.5        # meters: obstacle in front closer than this = Careful
 STAIRS_STOP = 3   # meters: stairs closer than this = Stop
 WALL = 0.7        # meters: anything straight ahead closer than this = Careful
+
+
+def distance_text(metres, lang="en"):
+    """0.5 -> "about 50 centimeters", 1 -> "about 1 meter", 3 -> "about 3 meters"."""
+    if metres is None:
+        return ""
+    if metres < 1:
+        return DIST_CM[lang].format(int(round(metres * 100 / 10) * 10))
+    if metres == 1:
+        return DIST_ONE[lang]
+    if lang == "ar" and metres == 2:
+        return DIST_TWO_AR
+    return DIST[lang].format(meters(metres))
+
+
+def overlap(one, other):
+    """How much two boxes cover each other, 0 to 1 (of the smaller one)."""
+    ax1, ay1, ax2, ay2 = one
+    bx1, by1, bx2, by2 = other
+    wide = max(0.0, min(ax2, bx2) - max(ax1, bx1))
+    high = max(0.0, min(ay2, by2) - max(ay1, by1))
+    both = wide * high
+    smaller = min((ax2 - ax1) * (ay2 - ay1), (bx2 - bx1) * (by2 - by1))
+    return both / smaller if smaller > 0 else 0.0
+
+
+def drop_overlaps(objects, most=0.6):
+    """Step 7.5: the same chest of drawers was reported as a couch AND a chair, and one couch
+    as two couches. When two boxes cover each other, keep only the one YOLO is surer about."""
+    kept = []
+    for o in sorted(objects, key=lambda o: o.get("confidence", 0), reverse=True):
+        if all(overlap(o["box"], k["box"]) <= most for k in kept):
+            kept.append(o)
+    return kept
 
 
 def position_of(left, right):
@@ -160,8 +198,9 @@ def detect(image):
             "distance_m": None,           # filled by depth.add_distances
             "box": [left, top, right, bottom],
             "hazard": hazard,
+            "confidence": round(float(box.conf), 2),
         })
-    return objects
+    return drop_overlaps(objects)
 
 
 def meters(d):
@@ -199,7 +238,7 @@ def build_text(objects, lang="en"):
         listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + AND[lang] + items[-1]
         dists = [o["distance_m"] for o in group if o["distance_m"] is not None]
         if dists:                                   # the closest one in this direction
-            listed += SEP[lang] + DIST[lang].format(meters(min(dists)))
+            listed += SEP[lang] + distance_text(min(dists), lang)
         parts.append(f"{WHERE[lang][pos]}: {listed}.")
     return " ".join(parts)
 
@@ -215,7 +254,7 @@ def build_alert(objects, lang="en", closest_front=None):
         if d is None:
             return {"level": "stop", "text": STOP[lang]}
         if d <= STAIRS_STOP:
-            return {"level": "stop", "text": STOP_AT[lang].format(meters(d))}
+            return {"level": "stop", "text": STOP_AT[lang].format(distance_text(d, lang))}
 
     close = [o for o in objects if o["hazard"] and o["name"] != "stairs"]
     if close:

@@ -69,9 +69,7 @@ FOUND = {"en": "{thing} {verb} {where}{dist}.",
          "fr": "{thing} est {where}{dist}."}
 
 # Step 4.16: following up on the question before ("and how far?", "and the chair?").
-HOW_FAR = {"en": "{thing} is about {d} meters away.",
-           "ar": "{thing} على بعد {d} متر تقريبًا.",
-           "fr": "{thing} est à environ {d} mètres."}
+HOW_FAR = {"en": "{thing} is {d}.", "ar": "{thing} {d}.", "fr": "{thing} est {d}."}
 NO_DISTANCE = {"en": "I can't tell how far it is.",
                "ar": "ما قدرت عرف المسافة.",
                "fr": "Je n'arrive pas à estimer la distance."}
@@ -244,7 +242,7 @@ def people_answer(people, lang):
         one = people[0]
         dist = ""
         if one["distance_m"] is not None:
-            dist = FOUND_DIST[lang].format(detector.meters(one["distance_m"]))
+            dist = detector.SEP[lang] + detector.distance_text(one["distance_m"], lang)
         return ONE_PERSON[lang].format(where=WHERE_SHORT[lang][one["position"]], dist=dist)
 
     # Several: group them by left / center / right, nearest side first.
@@ -301,7 +299,7 @@ def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pag
         if nearest["distance_m"] is None:
             return NO_DISTANCE[lang]
         return HOW_FAR[lang].format(thing=the(wanted, lang),
-                                    d=detector.meters(nearest["distance_m"]))
+                                    d=detector.distance_text(nearest["distance_m"], lang))
 
     if intent == "people":                  # step 4.14
         return people_answer([o for o in objects if o["name"] == "person"], lang)
