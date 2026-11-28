@@ -26,6 +26,7 @@ import asker
 import commands
 import depth
 import detector
+import enhance
 import faces as face_finder
 import light
 import listener
@@ -256,11 +257,13 @@ async def describe(
     photo = open_photo(await image.read())
 
     # 0) Is the photo usable at all? The user cannot see a finger on the lens (step 4.11).
-    problem = await run_in_threadpool(quality.check, photo)
+    #    Step 6.16: a dim, flat or slightly blurry photo is improved first, and a dark one
+    #    is rescued when it can be. `improved` says what was done.
+    photo, problem, improved = await run_in_threadpool(enhance.usable, photo)
     if problem:
         last_scene_of_session[session_id] = []
         total_ms = elapsed_ms(start)
-        print(f"/describe ({trigger})  photo: {problem} · total {total_ms} ms")
+        print(f"/describe ({trigger})  photo: {problem} · total {total_ms} ms")  # not improvable
         return {"text": quality.ADVICE[problem][language], "photo_problem": problem,
                 "scene_changed": True, "alert": None, "objects": [],
                 "faces": await run_in_threadpool(face_finder.find_faces, photo),   # step 6.15
@@ -276,7 +279,7 @@ async def describe(
     # 1a) Step 7.5: while walking, a blurred floor was reported as "a person, 50 cm". On a shaky
     #     photo, keep only what YOLO is really sure about.
     shaky = await run_in_threadpool(quality.looks_blurry, photo)
-    if shaky:
+    if shaky or "rescued from dark" in improved:     # step 6.16: a rescued photo is noisy too
         objects = [o for o in objects if o.get("confidence", 1) >= SURE_WHEN_BLURRY]
 
     # 1b) Nothing found: say "hold the phone still" only if the photo really is blurry (4.11).
@@ -361,6 +364,7 @@ async def describe(
           f"{f', {remembered} remembered' if remembered else ''}) · "
           f"depth {depth_ms} ms ({depth_mode}) · sign: {sign_mode} · "
           f"faces {len(faces_found) if faces_found is not None else 'not checked'} ({faces_ms} ms) · "
+          f"improved: {', '.join(improved) or '-'} · "
           f"total {total_ms} ms")
 
     return {
@@ -370,6 +374,7 @@ async def describe(
         "alert": detector.build_alert(objects, language, front),
         "objects": objects,
         "faces": faces_found,              # step 6.15: [[l, t, r, b]] fractions, None = not checked
+        "improved": improved,              # step 6.16: what was done to the photo ([] = nothing)
         "timing_ms": {"yolo": yolo_ms, "depth": depth_ms, "faces": faces_ms, "total": total_ms},
     }
 
@@ -389,7 +394,8 @@ async def ask(
         raise error(400, "bad_audio", "The recording is empty.")
 
     # 0) A dark or covered camera: answer before spending 3 seconds on Whisper (step 4.11).
-    problem = await run_in_threadpool(quality.check, photo)
+    #    Step 6.16: improved / rescued first when possible.
+    photo, problem, _ = await run_in_threadpool(enhance.usable, photo)
     if problem:
         total_ms = elapsed_ms(start)
         print(f"/ask  photo: {problem} · total {total_ms} ms")
@@ -578,7 +584,7 @@ async def command(
     if image is None:
         return reply("question")                           # no photo (start screen): the app opens the camera
     photo = open_photo(await image.read())
-    problem = await run_in_threadpool(quality.check, photo)
+    photo, problem, _ = await run_in_threadpool(enhance.usable, photo)   # step 6.16
     if problem:
         return reply("question", text=quality.ADVICE[problem][spoken])
     text = await answer_question(photo, heard, q_intent, wanted, spoken, session_id)

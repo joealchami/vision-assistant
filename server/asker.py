@@ -132,9 +132,13 @@ SOME_PEOPLE = {"en": "There are {count} people: {where}.",
 HOW_MANY_AR = {1: "واحد", 2: "شخصين"}   # Arabic says "one" and "two people" in one word
 GROUP = {"en": "{n} {where}", "ar": "{n} {where}", "fr": "{n} {where}"}
 
-CLEAR = {"en": "The way in front of you looks clear.",
-         "ar": "الطريق قدّامك بيبيّن فاضي.",
-         "fr": "Le chemin devant vous semble libre."}
+# Step 6.17: never say that the way is "clear" or "safe" (the doctor's PDF): say what is NOT seen.
+CLEAR = {"en": "I don't see anything in front of you, but I can miss things. Keep using your cane.",
+         "ar": "ما عم شوف شي قدّامك، بس فيني غلط. ضلّ استعمل العصا.",
+         "fr": "Je ne vois rien devant vous, mais je peux me tromper. Gardez votre canne."}
+# Step 6.17: "says I'm not sure when the evidence is weak" (the doctor's PDF).
+UNSURE = {"en": "I'm not sure, but ", "ar": "مش متأكّد، بس ", "fr": "Je n'en suis pas sûr, mais "}
+SURE = 0.5   # YOLO confidence under this, or an object only remembered = weak evidence
 NO_SPEECH = {"en": "I didn't hear a question. Double-tap and ask again.",
              "ar": "ما سمعت سؤال. دقّ مرّتين واسأل مرّة تانية.",
              "fr": "Je n'ai pas entendu de question. Touchez deux fois et redemandez."}
@@ -256,7 +260,36 @@ def people_answer(people, lang):
                                     where=detector.AND[lang].join(groups))
 
 
+def weak(objects) -> bool:
+    """Weak evidence: YOLO is under 50% sure, or the object is only remembered
+    from an earlier photo (step 7.3), not seen in this one."""
+    return any(o.get("confidence", 1) < SURE or o.get("remembered") for o in objects)
+
+
+def unsure(text: str, lang: str) -> str:
+    """'The door is on your left.' -> "I'm not sure, but the door is on your left." """
+    if lang in ("en", "fr") and text:
+        text = text[0].lower() + text[1:]
+    return UNSURE[lang] + text
+
+
 def answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, page_text=None):
+    text = _answer(intent, wanted, objects, alert, sign_text, lang, remembered, page_text)
+    lang = lang if lang in NOT_UNDERSTOOD else "en"
+    # Step 6.17: about one object (where / how far / who), say when the evidence is weak.
+    if intent in ("where", "far") and wanted:
+        about = [o for o in objects if o["name"] == wanted]
+        if about and weak([min(about, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)]):
+            return unsure(text, lang)
+    if intent == "people" and weak([o for o in objects if o["name"] == "person"]):
+        return unsure(text, lang)
+    if intent == "describe" and objects and all(
+            o.get("confidence", 1) < SURE or o.get("remembered") for o in objects):
+        return unsure(text, lang)     # everything it describes is uncertain
+    return text
+
+
+def _answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, page_text=None):
     """Build the spoken answer from what YOLO, depth and OCR saw.
     remembered: (text, seconds ago) of the last sign read, when no sign is in the photo (4.8)."""
     lang = lang if lang in NOT_UNDERSTOOD else "en"
