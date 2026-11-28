@@ -13,6 +13,7 @@ Answers follow docs/api-contract.md, so nothing changes for the app.
 
 import asyncio
 import io
+import os
 import threading
 import time
 from typing import Optional
@@ -35,6 +36,7 @@ import memory
 import memory_page
 import quality
 import reader
+import vlm
 
 app = FastAPI(title="Vision Assistant server", version="1")
 
@@ -80,6 +82,9 @@ def warm_up():
     print("YOLO + depth + OCR + Whisper ready")
     # Step 6.18: the meaning model loads in the background (the server answers meanwhile).
     threading.Thread(target=memory.load_model, daemon=True).start()
+    # Step 6.19: the vision-language model too (VLM=off in the environment to switch it off).
+    if os.environ.get("VLM", "on").lower() != "off":
+        threading.Thread(target=vlm.load_model, daemon=True).start()
 
 
 # ---------------------------------------------------------------
@@ -244,6 +249,91 @@ def start_reading_page(session_id: str, photo):
     task.add_done_callback(background_tasks.discard)
 
 
+# ---------------------------------------------------------------
+# Step 6.19b: the vision-language model (vlm.py) for what the rules cannot answer.
+# ---------------------------------------------------------------
+VLM_INLINE_UNTIL = 4.5   # s since the request started. Later, waiting ~4 s more for the VLM
+                         # could pass the phone's 10 s limit: the answer then comes with the next
+                         # description (like a paper being read), and the phone says "Let me look closer…".
+VLM_LANGUAGES = {"en"}   # SmolVLM understands and writes English (ar/fr: later)
+LOOKING = {"en": "Let me look closer…"}
+vlm_answer_of_session: dict[str, str] = {}       # session_id -> a VLM answer not said yet
+vlm_working: set[str] = set()                    # sessions whose VLM answer is being written
+
+
+def vlm_problem(language: str):
+    """None when the VLM can be used, else why not (printed in the server log)."""
+    if language not in VLM_LANGUAGES:
+        return f"language {language}"
+    if not vlm.ready():
+        return f"model {vlm.status()['state']}"
+    return None
+
+
+async def _vlm_text(photo, question: str, language: str, objects: list, wait: float):
+    seen = [f"{o['name']} {o.get('position') or ''}".strip() for o in objects[:5]]
+    text, seconds = await run_in_threadpool(vlm.answer, photo, question, seen, wait)
+    if not text:
+        print(f"VLM  \"{question}\" skipped: busy with another answer")
+        return None
+    print(f"VLM  \"{question}\" -> \"{text}\" · {seconds * 1000:.0f} ms")
+    # Weak evidence (a blurry photo, or YOLO unsure): say so (doctor's rule, like step 6.16).
+    if text != vlm.UNSURE and (asker.weak(objects) or await run_in_threadpool(quality.looks_blurry, photo)):
+        text = asker.unsure(text, language)
+    return text
+
+
+async def _vlm_in_background(session_id: str, photo, question: str, language: str, objects: list):
+    try:
+        text = await _vlm_text(photo, question, language, objects, wait=6.0)
+        if text:
+            vlm_answer_of_session[session_id] = text
+    finally:
+        vlm_working.discard(session_id)
+
+
+async def ask_vlm(photo, question: str, language: str, started: float, objects=None,
+                  session_id: str = None):
+    """-> a short answer from what the camera saw, "Let me look closer…" (the answer will come
+    with the next description), or None (other language, not ready, busy).
+    YOLO's findings are given to the model as hints, so both agree."""
+    problem = vlm_problem(language)
+    if problem:
+        print(f"VLM  \"{question}\" skipped: {problem}")
+        return None
+    if objects is None:
+        objects = await run_in_threadpool(detector.detect, photo)
+    elapsed = time.perf_counter() - started
+    if elapsed <= VLM_INLINE_UNTIL:
+        return await _vlm_text(photo, question, language, objects, wait=0.5)
+    if session_id is None or session_id in vlm_working:
+        print(f"VLM  \"{question}\" skipped: too late ({elapsed:.1f} s) for an answer now")
+        return None
+    print(f"VLM  \"{question}\" at {elapsed:.1f} s: answered with the next description")
+    vlm_working.add(session_id)
+    vlm_answer_of_session.pop(session_id, None)
+    task = asyncio.create_task(_vlm_in_background(session_id, photo, question, language, objects))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return LOOKING[language]
+
+
+async def past_answer(session_id: str, question: str, language: str, started: float) -> str:
+    """Step 6.18 + 6.19b, the doctor's pipeline: the question -> the relevant STORED frame ->
+    the VLM looks at that frame to answer ("what color was the couch I passed?")."""
+    frame = await run_in_threadpool(memory.recall, session_id, question)
+    text = await run_in_threadpool(memory.answer_about_the_past, session_id, question, language, frame)
+    if (frame and frame.get("has_picture") and not frame.get("read") and not vlm_problem(language)
+            and time.perf_counter() - started <= VLM_INLINE_UNTIL):
+        jpeg = memory.picture(frame["id"])
+        if jpeg:
+            detail = await _vlm_text(Image.open(io.BytesIO(jpeg)), question, language,
+                                     frame.get("objects") or [], wait=0.5)
+            if detail and detail != vlm.UNSURE:
+                text += " " + detail
+    return text
+
+
 PAGE_WAIT = 7.5   # step 6.18c: the phone waits 10 s for an answer; keep a margin for the network
 
 
@@ -379,6 +469,9 @@ async def describe(
     if session_id in page_not_said_yet and session_id not in reading_page:   # 4.13: say it once
         text += " " + page_ready_text(session_id, language)
         must_say = True
+    if session_id in vlm_answer_of_session:          # step 6.19c: the VLM answer that came late
+        text += " " + vlm_answer_of_session.pop(session_id)
+        must_say = True
     for o in objects:                      # step 4.12: say the colour of the light
         if o["name"] == "traffic light" and o.get("color"):
             text += " " + light.says(o["color"], language)
@@ -466,7 +559,7 @@ async def ask(
 
     # Step 6.18: "What was written on the door I just passed?" -> the stored frames.
     if memory.about_the_past(question):
-        text = await run_in_threadpool(memory.answer_about_the_past, session_id, question, language)
+        text = await past_answer(session_id, question, language, start)       # step 6.19b
         total_ms = elapsed_ms(start)
         print(f"/ask  \"{question}\" -> memory · whisper {whisper_ms} ms · total {total_ms} ms")
         return {"question": question, "text": text, "understood": True, "reason": None,
@@ -478,6 +571,14 @@ async def ask(
         last_asked_of_session[session_id] = wanted
     elif intent in ("where", "far"):
         wanted = last_asked_of_session.get(session_id)
+    # Step 6.19b: a detail ("what color is it?") or a question the rules don't know -> the VLM.
+    if (intent is None or (vlm.wants_details(question) and intent not in ("read", "sign", "safe"))):
+        text = await ask_vlm(photo, question, language, start, session_id=session_id)
+        if text:
+            total_ms = elapsed_ms(start)
+            print(f"/ask  \"{question}\" -> vlm · whisper {whisper_ms} ms · total {total_ms} ms")
+            return {"question": question, "text": text, "understood": True, "reason": None,
+                    "timing_ms": {"whisper": whisper_ms, "total": total_ms}}
     if intent is None:
         return {"question": question, "text": asker.NOT_UNDERSTOOD[language], "understood": False,
                 "reason": "not_understood", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
@@ -594,8 +695,12 @@ async def command(
         heard, spoken, sure = await run_in_threadpool(listener.transcribe_detect, io.BytesIO(sound))
         if looks_arabic(heard):
             spoken = "ar"
-        understood = bool(commands.understand_command(heard)[0] or asker.understand(heard)[0])
-        if spoken not in LANGUAGES or (spoken != language and sure < 0.6 and not understood):
+        understood = bool(commands.understand_command(heard)[0] or asker.understand(heard)[0]
+                          or (spoken == "en" and vlm.looks_like_question(heard)))
+        # Step 6.19d: English with a Lebanese accent was sometimes taken for Arabic, SURE of it,
+        # and written as Arabic nonsense ("is there a bag" -> "زولقار في دور"). Now ANY other
+        # language that gives nothing understood is listened to once more in the app's language.
+        if spoken not in LANGUAGES or (spoken != language and not understood):
             # Not sure and not understood: listen ONCE more, with the app's language as a hint.
             # (Most of the time the first listening is enough: Whisper runs only once.)
             spoken = language
@@ -631,12 +736,28 @@ async def command(
 
     # 2b) About the past? ("what was written on the door I just passed?") -> memory (step 6.18)
     if memory.about_the_past(heard):
-        return reply("question", text=await run_in_threadpool(
-            memory.answer_about_the_past, session_id, heard, spoken))
+        return reply("question", text=await past_answer(session_id, heard, spoken, start))
 
     # 3) A question? ("where is the door?") -> answered with the photo, like /ask
     q_intent, wanted = asker.understand(heard)
+    # Step 6.19b: a detail, or a clear question the rules don't know -> the VLM (with the photo).
+    details = vlm.wants_details(heard) and q_intent not in ("read", "sign", "safe")
+    if (details or (q_intent is None and vlm.looks_like_question(heard))) and image is not None \
+            and not vlm_problem(spoken):
+        photo = open_photo(await image.read())
+        photo, problem, _ = await run_in_threadpool(enhance.usable, photo)
+        if problem:
+            return reply("question", text=quality.ADVICE[problem][spoken])
+        text = await ask_vlm(photo, heard, spoken, start, session_id=session_id)
+        if text:
+            return reply("question", text=text)
+        if q_intent is None:
+            return reply("none", lang=language)
+        await image.seek(0)                                # the rules below read the photo again
     if q_intent is None:
+        if vlm.looks_like_question(heard):
+            print(f"/command  \"{heard}\" [{spoken}]: a question the rules don't know"
+                  f"{'' if image is not None else ' (no photo)'}; VLM: {vlm_problem(spoken) or 'not used'}")
         return reply("none", lang=language)                # people talking nearby: ignore
     if wanted:
         last_asked_of_session[session_id] = wanted
@@ -669,6 +790,11 @@ def memory_status():
 @app.get("/memory/sessions")
 def memory_sessions():
     return memory.sessions()
+
+
+@app.get("/vlm/status")
+def vlm_status():
+    return vlm.status()
 
 
 @app.get("/memory/search")

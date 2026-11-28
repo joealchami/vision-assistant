@@ -348,10 +348,11 @@ AGO = {"en": ("Just now", "A minute ago", "{} minutes ago"),
        "fr": ("À l'instant", "Il y a une minute", "Il y a {} minutes")}
 
 
-def answer_about_the_past(session: str, question: str, lang: str):
-    """'What was written on the door I just passed?' -> an answer from the stored frames."""
+def answer_about_the_past(session: str, question: str, lang: str, frame=None):
+    """'What was written on the door I just passed?' -> an answer from the stored frames.
+    Step 6.19b: main.py may pass the frame it already recalled (to also show it to the VLM)."""
     lang = lang if lang in DONT_REMEMBER else "en"
-    frame = recall(session, question)
+    frame = frame or recall(session, question)
     if not frame:
         return DONT_REMEMBER[lang]
     minutes = int((time.time() - frame["at"]) // 60)
