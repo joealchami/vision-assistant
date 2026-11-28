@@ -34,6 +34,12 @@ import light
 import listener
 import memory
 import memory_page
+import stream_page
+try:                       # step 6.20: live video (WebRTC). Without aiortc, the rest still works.
+    import stream
+except ImportError as _e:
+    stream = None
+    _STREAM_MISSING = str(_e)
 import quality
 import reader
 import vlm
@@ -777,6 +783,70 @@ async def command(
 # Step 6.18: the memory (multimedia database): search by time or by meaning.
 # Opened from the web dashboard (menu "Search frames").
 # =====================================================================
+# =====================================================================
+# Step 6.20: live video with WebRTC. The phone streams its camera to the server; the live
+# page (opened from the dashboard, menu "Live video") watches it with the faces blurred.
+# =====================================================================
+@app.on_event("shutdown")
+async def close_streams():
+    if stream is not None:
+        await stream.close_all()
+
+
+def _need_stream():
+    if stream is None:
+        raise error(503, "no_streaming",
+                    f"Live video needs aiortc: python -m pip install aiortc ({_STREAM_MISSING})")
+
+
+async def _offer(request: Request) -> dict:
+    try:
+        body = await request.json()
+        sdp, kind = body["sdp"], body["type"]
+    except Exception:
+        raise error(400, "bad_offer", "Send JSON with sdp and type.")
+    if kind != "offer" or "m=video" not in sdp:
+        raise error(400, "bad_offer", "This is not a video offer.")
+    return body
+
+
+@app.post("/stream/phone")
+async def stream_phone(request: Request):
+    """The phone starts streaming: {session_id, sdp, type} -> the server's answer {sdp, type}."""
+    _need_stream()
+    body = await _offer(request)
+    session_id = str(body.get("session_id") or "").strip()
+    if not session_id:
+        raise error(400, "no_session", "session_id is missing.")
+    return await stream.phone_offer(session_id, body["sdp"], body["type"])
+
+
+@app.post("/stream/view")
+async def stream_view(request: Request):
+    """A live page wants to watch: {session, sdp, type} -> the server's answer {sdp, type}."""
+    _need_stream()
+    body = await _offer(request)
+    try:
+        return await stream.viewer_offer(str(body.get("session") or ""), body["sdp"], body["type"])
+    except KeyError:
+        raise error(404, "not_streaming", "This phone is not streaming now.")
+
+
+@app.get("/stream/sessions")
+def stream_sessions():
+    return stream.sessions() if stream is not None else []
+
+
+@app.get("/live", response_class=HTMLResponse)
+def live_page():
+    return stream_page.LIVE
+
+
+@app.get("/live/send", response_class=HTMLResponse)
+def live_send_page():
+    return stream_page.SEND
+
+
 @app.get("/memory", response_class=HTMLResponse)
 def memory_home():
     return memory_page.HTML
