@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:web/web.dart' as web;
 
 import '../services/dashboard_data.dart';
 import '../services/web_auth.dart';
@@ -53,6 +54,18 @@ class _DashboardShellState extends State<DashboardShell> {
 
   /// The name to show: the one saved in Settings (profile "name"),
   /// else the Google name, else the email.
+  /// Step 6.18: the frame search page is served by the AI server (memory database):
+  /// <AI server address>/memory. Empty address = the server on this laptop.
+  static String _searchUrl(Map<String, dynamic>? profile) {
+    var text = ((profile?['settings'] as Map<String, dynamic>?)?['serverUrl'] as String? ?? '').trim();
+    if (text.isEmpty) return 'http://localhost:8000/memory';
+    if (!text.startsWith('http://') && !text.startsWith('https://')) text = 'http://$text';
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) return 'http://localhost:8000/memory';
+    final port = uri.hasPort ? uri.port : (uri.scheme == 'http' ? 8000 : 443);
+    return '${uri.scheme}://${uri.host}:$port/memory';
+  }
+
   String _nameFrom(Map<String, dynamic>? profile) {
     final saved = (profile?['name'] as String?)?.trim();
     if (saved != null && saved.isNotEmpty) return saved;
@@ -87,6 +100,7 @@ class _DashboardShellState extends State<DashboardShell> {
       stream: _sessions,
       builder: (context, sessionsSnap) {
         final name = _nameFrom(profileSnap.data);
+        final serverUrl = _searchUrl(profileSnap.data);
         final sessions = sessionsSnap.data ?? const <SessionInfo>[];
         final liveNow = sessions.any((s) => s.isLiveNow);
 
@@ -131,6 +145,7 @@ class _DashboardShellState extends State<DashboardShell> {
               onVerify: widget.onVerify,
               selected: _page,
               liveNow: liveNow,
+              searchUrl: serverUrl,
               onSelect: (p) {
             _go(p);
             if (!wide) Navigator.of(context).maybePop(); // close the drawer
@@ -168,6 +183,7 @@ class _Menu extends StatelessWidget {
     required this.selected,
     required this.liveNow,
     required this.onSelect,
+    required this.searchUrl,
   });
 
   final String name; // shown in "Viewing account"
@@ -177,6 +193,7 @@ class _Menu extends StatelessWidget {
   final DashboardPage selected;
   final bool liveNow;
   final ValueChanged<DashboardPage> onSelect;
+  final String searchUrl; // the AI server's frame search page (step 6.18)
 
   @override
   Widget build(BuildContext context) {
@@ -214,6 +231,7 @@ class _Menu extends StatelessWidget {
             _item(DashboardPage.sessions, 'Sessions', AppIcons.sessions),
             _item(DashboardPage.stats, 'Stats', Icons.insights_outlined),
             if (isOwner) _item(DashboardPage.settings, 'Settings', AppIcons.settings),
+            if (isOwner) _searchItem(),
             const Spacer(),
             Container(
               padding: const EdgeInsets.all(12),
@@ -254,6 +272,49 @@ class _Menu extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// "Search frames": opens the AI server's memory search page in a new tab (step 6.18).
+  /// It is on the laptop's server, so it works on the same Wi-Fi as the server.
+  Widget _searchItem() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Tooltip(
+        message: 'Search the frames the AI server kept ($searchUrl). Works on the same Wi-Fi as the server.',
+        child: Semantics(
+          button: true,
+          link: true,
+          label: 'Search frames, opens in a new tab',
+          excludeSemantics: true,
+          onTap: () => web.window.open(searchUrl, '_blank'),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => web.window.open(searchUrl, '_blank'),
+              child: SizedBox(
+                height: 46,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.image_search_outlined, color: AppColors.border, size: 22),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text('Search frames',
+                            style: AppText.wBody.copyWith(color: AppColors.border), overflow: TextOverflow.ellipsis),
+                      ),
+                      const Icon(Icons.open_in_new, color: AppColors.border, size: 16),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

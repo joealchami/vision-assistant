@@ -13,13 +13,14 @@ Answers follow docs/api-contract.md, so nothing changes for the app.
 
 import asyncio
 import io
+import threading
 import time
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from PIL import Image, UnidentifiedImageError
 
 import asker
@@ -30,6 +31,8 @@ import enhance
 import faces as face_finder
 import light
 import listener
+import memory
+import memory_page
 import quality
 import reader
 
@@ -75,6 +78,8 @@ def warm_up():
     reader.read_text(blank)
     listener.warm_up()
     print("YOLO + depth + OCR + Whisper ready")
+    # Step 6.18: the meaning model loads in the background (the server answers meanwhile).
+    threading.Thread(target=memory.load_model, daemon=True).start()
 
 
 # ---------------------------------------------------------------
@@ -193,6 +198,9 @@ async def read_and_remember(session_id: str, photo, signs: list):
     text = " · ".join(texts) if texts else None
     if text:
         last_sign_of_session[session_id] = (signs[0]["box"], text, time.time())
+        faces_found = await run_in_threadpool(face_finder.find_faces, photo)   # step 6.18b
+        await run_in_threadpool(memory.remember_text, session_id, photo, text, faces_found,
+                                [dict(o) for o in signs], "A sign.")
     return text
 
 
@@ -216,9 +224,15 @@ async def read_page_in_background(session_id: str, photo):
     exactly like a sign."""
     try:
         text = await run_in_threadpool(reader.read_text, photo)
+        # Step 6.18b: also when NOTHING was read, so the user hears "I can't read anything"
+        # instead of silence.
+        last_page_of_session[session_id] = text or ""
+        page_not_said_yet.add(session_id)
+        print(f"paper read: {text!r}" if text else "paper read: nothing could be read")
         if text:
-            last_page_of_session[session_id] = text
-            page_not_said_yet.add(session_id)
+            faces_found = await run_in_threadpool(face_finder.find_faces, photo)
+            await run_in_threadpool(memory.remember_text, session_id, photo, text, faces_found,
+                                    [], "A paper (read on request).", False)
     finally:
         reading_page.discard(session_id)
 
@@ -228,6 +242,30 @@ def start_reading_page(session_id: str, photo):
     task = asyncio.create_task(read_page_in_background(session_id, photo))
     background_tasks.add(task)
     task.add_done_callback(background_tasks.discard)
+
+
+PAGE_WAIT = 7.5   # step 6.18c: the phone waits 10 s for an answer; keep a margin for the network
+
+
+def page_ready_text(session_id: str, language: str) -> str:
+    """The paper that was just read, said once: its text, or "I can't read anything"."""
+    page_not_said_yet.discard(session_id)
+    page = last_page_of_session.get(session_id)
+    return asker.TEXT_SAYS[language].format(page) if page else asker.NOTHING_TO_READ[language]
+
+
+async def read_page_now(session_id: str, photo, language: str, started: float) -> str:
+    """Step 6.18c: "read this paper". Before, /ask always answered "Reading the paper…" and
+    the text came with a later description, which stayed silent when the scene had not
+    changed. Now /ask WAITS for the reading (up to PAGE_WAIT s since the request started) and
+    says the text itself. Only a very slow reading still goes to the next description."""
+    if session_id not in reading_page:
+        start_reading_page(session_id, photo)
+    while session_id in reading_page and time.perf_counter() - started < PAGE_WAIT:
+        await asyncio.sleep(0.2)
+    if session_id not in reading_page and session_id in page_not_said_yet:
+        return page_ready_text(session_id, language)
+    return READING_PAGE[language]
 
 
 def start_reading(session_id: str, photo, signs: list):
@@ -337,26 +375,38 @@ async def describe(
     last_scene_of_session[session_id] = signature
 
     text = detector.build_text(objects, language)
-    if session_id in page_not_said_yet:    # step 4.13: the paper is ready, say it once
-        page_not_said_yet.discard(session_id)
-        text += " " + asker.TEXT_SAYS[language].format(last_page_of_session[session_id])
+    must_say = False
+    if session_id in page_not_said_yet and session_id not in reading_page:   # 4.13: say it once
+        text += " " + page_ready_text(session_id, language)
+        must_say = True
     for o in objects:                      # step 4.12: say the colour of the light
         if o["name"] == "traffic light" and o.get("color"):
             text += " " + light.says(o["color"], language)
             break
     if extra:
         text += " " + extra
+        must_say = must_say or sign_mode == "said"
 
     # Step 7.5: the same sentence six times in a row is noise. If nothing changed in the
     # words, tell the app so it can stay quiet.
     if text == last_text_of_session.get(session_id):
         scene_changed = False
+    # Step 6.18c: a paper or sign that was just read is ALWAYS said, even if the objects
+    # did not change (the phone only speaks when scene_changed is true).
+    if must_say:
+        scene_changed = True
     last_text_of_session[session_id] = text
 
     # Step 6.15 (privacy): where the faces are, so the phone blurs them before saving any picture.
     faces_start = time.perf_counter()
     faces_found = await run_in_threadpool(face_finder.find_faces, photo)
     faces_ms = elapsed_ms(faces_start)
+
+    # Step 6.18: the multimedia database keeps only USEFUL frames: sharp (not shaky), new (the
+    # scene changed) and informative (something was found). In the background: no waiting.
+    if scene_changed and objects and not shaky and "rescued from dark" not in improved:
+        asyncio.get_running_loop().run_in_executor(
+            None, memory.remember, session_id, photo, text, [dict(o) for o in objects], faces_found)
 
     total_ms = elapsed_ms(start)
     remembered = len(objects) - found_now
@@ -414,6 +464,14 @@ async def ask(
         return {"question": "", "text": asker.NO_SPEECH[language], "understood": False,
                 "reason": "no_speech", "timing_ms": {"whisper": whisper_ms, "total": elapsed_ms(start)}}
 
+    # Step 6.18: "What was written on the door I just passed?" -> the stored frames.
+    if memory.about_the_past(question):
+        text = await run_in_threadpool(memory.answer_about_the_past, session_id, question, language)
+        total_ms = elapsed_ms(start)
+        print(f"/ask  \"{question}\" -> memory · whisper {whisper_ms} ms · total {total_ms} ms")
+        return {"question": question, "text": text, "understood": True, "reason": None,
+                "timing_ms": {"whisper": whisper_ms, "total": total_ms}}
+
     intent, wanted = asker.understand(question)
     # Step 4.16: "and how far?" has no object in it, so use the one asked about before.
     if wanted:
@@ -427,12 +485,11 @@ async def ask(
     # Step 4.13: "read this paper". No YOLO, no depth: just read the whole photo,
     # which also keeps the answer under the 8 second limit of the contract.
     if intent == "read":
-        if session_id not in reading_page:
-            start_reading_page(session_id, photo)
+        text = await read_page_now(session_id, photo, language, start)
         total_ms = elapsed_ms(start)
         print(f"/ask  \"{question}\" -> read · whisper {whisper_ms} ms · "
-              f"reading in the background · total {total_ms} ms")
-        return {"question": question, "text": READING_PAGE[language], "understood": True,
+              f"{'still reading, said later' if text == READING_PAGE[language] else 'read'} · total {total_ms} ms")
+        return {"question": question, "text": text, "understood": True,
                 "reason": None, "timing_ms": {"whisper": whisper_ms, "total": total_ms}}
 
     # 2) The same AI as /describe: what, where, how far (and the sign only if asked)
@@ -486,12 +543,11 @@ def looks_arabic(text: str) -> bool:
     return sum(ch in ARABIC_LETTERS for ch in text) >= 2
 
 
-async def answer_question(photo, question: str, intent: str, wanted, language: str, session_id: str):
+async def answer_question(photo, question: str, intent: str, wanted, language: str, session_id: str,
+                          started: float = None):
     """The same answer as /ask (steps 2 and 3 of /ask), for a question heard by /command."""
     if intent == "read":
-        if session_id not in reading_page:
-            start_reading_page(session_id, photo)
-        return READING_PAGE[language]
+        return await read_page_now(session_id, photo, language, started or time.perf_counter())
     objects = await run_in_threadpool(detector.detect, photo)
     dmap = await run_in_threadpool(depth.depth_map, photo)
     depth.add_distances(objects, dmap)
@@ -573,6 +629,11 @@ async def command(
     if intent:
         return reply(intent)
 
+    # 2b) About the past? ("what was written on the door I just passed?") -> memory (step 6.18)
+    if memory.about_the_past(heard):
+        return reply("question", text=await run_in_threadpool(
+            memory.answer_about_the_past, session_id, heard, spoken))
+
     # 3) A question? ("where is the door?") -> answered with the photo, like /ask
     q_intent, wanted = asker.understand(heard)
     if q_intent is None:
@@ -587,5 +648,46 @@ async def command(
     photo, problem, _ = await run_in_threadpool(enhance.usable, photo)   # step 6.16
     if problem:
         return reply("question", text=quality.ADVICE[problem][spoken])
-    text = await answer_question(photo, heard, q_intent, wanted, spoken, session_id)
+    text = await answer_question(photo, heard, q_intent, wanted, spoken, session_id, start)
     return reply("question", text=text)
+
+
+# =====================================================================
+# Step 6.18: the memory (multimedia database): search by time or by meaning.
+# Opened from the web dashboard (menu "Search frames").
+# =====================================================================
+@app.get("/memory", response_class=HTMLResponse)
+def memory_home():
+    return memory_page.HTML
+
+
+@app.get("/memory/status")
+def memory_status():
+    return memory.status()
+
+
+@app.get("/memory/sessions")
+def memory_sessions():
+    return memory.sessions()
+
+
+@app.get("/memory/search")
+async def memory_search(q: str = "", session: str = "", minutes: float = 0, limit: int = 24):
+    start = time.perf_counter()
+    found = await run_in_threadpool(memory.search, q, session or None, minutes or None, min(limit, 100))
+    total_ms = elapsed_ms(start)
+    print(f"/memory/search  \"{q}\" -> {len(found)} frames · {memory.status()['search']} · {total_ms} ms")
+    return {"query": q, "results": found, "search": memory.status()["search"], "ms": total_ms}
+
+
+@app.get("/memory/frame/{frame_id}.jpg")
+def memory_frame(frame_id: int):
+    jpeg = memory.picture(frame_id)
+    if jpeg is None:
+        raise error(404, "no_picture", "This frame has no picture.")
+    return Response(content=jpeg, media_type="image/jpeg")
+
+
+@app.post("/memory/forget")
+def memory_forget(session: str = Form("")):
+    return {"deleted": memory.forget(session or None)}

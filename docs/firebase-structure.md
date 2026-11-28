@@ -98,3 +98,24 @@ Security rules: `docs/firestore.rules`.
   profile and sessions, never write. Accepting needs an invite for the member's own **verified** email.
 - Events (step 6.8): written by the phone as the owner, so rule v1 already allows it, and v2 lets family
   read them. The server needs no Firebase key at all.
+
+## Server memory (step 6.18), not in Firebase
+
+The doctor's PDF asks for a multimedia database that "stores frames with text, objects and
+time, and finds them by time or by meaning". It lives on the AI server, which sees every photo:
+
+```
+server/memory.db   (SQLite, in .gitignore, never on GitHub)
+frames: id, session, at (time), said (the sentence), read (OCR text of signs/papers),
+        objects (json, with boxes), vector (multilingual meaning vector), jpeg (480 px,
+        FACES BLURRED; no picture at all if the faces were not checked), width, height
+```
+
+- Only **useful** frames: sharp (not shaky), new (the scene changed), informative (objects found);
+  at most one every 3 s per session, plus the text read later by OCR.
+- **Deleted after 7 days** (checked every hour), or at once from the search page.
+- **Search by meaning:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+  ("exit" also finds "sortie" and "مخرج"); without it, a word search.
+- **Questions about the past** (/ask, /command): "what was written on the door I just passed?",
+  "شو كان مكتوب؟", "did I pass a bin?" -> the best frame of the session in the last 30 minutes.
+- **Search page:** `http://<server>:8000/memory`, opened from the dashboard menu "Search frames".
