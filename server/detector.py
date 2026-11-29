@@ -2,6 +2,7 @@
 
 Test alone:  python detector.py "C:\\path\\to\\photo.jpg" en
 """
+import os
 import sys
 import time
 from collections import Counter
@@ -11,7 +12,12 @@ from ultralytics import YOLO
 # Our own model, trained on our 18 classes (step 4.5b).
 # To compare with the old pretrained one, put back: "yolov8n-oiv7.pt"
 MODEL_PATH = "nav_v1.pt"
-IMGSZ = 416          # step 4.7: 416 px instead of 640 = about 2x faster
+# Step 7.5: the photo is shrunk to this before YOLO. Smaller is faster, but a far object
+# becomes a few pixels and is missed. Measured on 12 real photos from the university:
+#   416 px: 41% found, 55 ms     640 px: 35%, 80 ms     960 px: 47%, 140 ms
+# Doors went from 50% to 67% at 960, so 960 it is. If a slower laptop struggles, lower it
+# without touching the code:   PowerShell:  $env:YOLO_SIZE="416"
+IMGSZ = int(os.getenv("YOLO_SIZE", "960"))
 BASE_CONF = 0.20     # YOLO gives us everything above 20%, then each class has its own minimum
 
 # Step 4.7 fixes: how sure YOLO must be, per class (default 30%).
@@ -136,14 +142,19 @@ def distance_text(metres, lang="en"):
 
 
 def overlap(one, other):
-    """How much two boxes cover each other, 0 to 1 (of the smaller one)."""
+    """How close two boxes are to being the SAME box, 0 to 1 (intersection over union).
+
+    An earlier version compared the shared part to the smaller box. That removed real
+    objects: in the lab a far table sits entirely inside the box of a near table, so the
+    far one was thrown away. This measure only reaches 1 when both boxes are in the same
+    place AND the same size, which is what "the same thing named twice" looks like."""
     ax1, ay1, ax2, ay2 = one
     bx1, by1, bx2, by2 = other
     wide = max(0.0, min(ax2, bx2) - max(ax1, bx1))
     high = max(0.0, min(ay2, by2) - max(ay1, by1))
     both = wide * high
-    smaller = min((ax2 - ax1) * (ay2 - ay1), (bx2 - bx1) * (by2 - by1))
-    return both / smaller if smaller > 0 else 0.0
+    whole = ((ax2 - ax1) * (ay2 - ay1)) + ((bx2 - bx1) * (by2 - by1)) - both
+    return both / whole if whole > 0 else 0.0
 
 
 def drop_overlaps(objects, most=0.6):
