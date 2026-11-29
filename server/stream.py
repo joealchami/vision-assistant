@@ -57,12 +57,17 @@ class Live:
         return round(self.frames / seconds, 1)
 
 
-def _pixelate(img, x0, y0, x1, y1, cells):
+FACE_BLOCKS = 6           # a face becomes 6 blocks wide: nobody can be recognized (step 6.20b)
+
+
+def _pixelate(img, x0, y0, x1, y1, across):
+    """The area becomes `across` big blocks wide."""
     region = img[y0:y1, x0:x1]
     h, w = region.shape[:2]
     if h < 2 or w < 2:
         return
-    small = cv2.resize(region, (max(1, w // cells), max(1, h // cells)), interpolation=cv2.INTER_LINEAR)
+    across = max(1, min(across, w))
+    small = cv2.resize(region, (across, max(1, round(across * h / w))), interpolation=cv2.INTER_AREA)
     img[y0:y1, x0:x1] = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
@@ -70,7 +75,7 @@ def _private(img, live: Live):
     """Pixelate the faces of the last second. Not checked yet / cannot check -> everything."""
     h, w = img.shape[:2]
     if not live.can_check or live.checked_at == 0:
-        _pixelate(img, 0, 0, w, h, 24)
+        _pixelate(img, 0, 0, w, h, 24)                  # 24 blocks wide: only shapes
         return img
     now = time.time()
     for at, (l, t, r, b) in live.boxes:
@@ -78,7 +83,7 @@ def _private(img, live: Live):
             continue
         pad_x, pad_y = (r - l) * FACE_PAD, (b - t) * FACE_PAD
         _pixelate(img, int(max(0, (l - pad_x) * w)), int(max(0, (t - pad_y) * h)),
-                  int(min(w, (r + pad_x) * w)), int(min(h, (b + pad_y) * h)), 8)
+                  int(min(w, (r + pad_x) * w)), int(min(h, (b + pad_y) * h)), FACE_BLOCKS)
     return img
 
 

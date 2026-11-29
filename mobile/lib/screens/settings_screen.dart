@@ -264,6 +264,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             _gap,
             OptionSwitch(
+              title: 'Live video',
+              hint: 'Streams the camera live to the AI server (WebRTC). Faces are blurred for anyone watching. '
+                  'Nothing is recorded. Off: a photo every few seconds.',
+              value: AppSettings.liveVideo,
+              onChanged: (v) => _change(() => AppSettings.liveVideo = v, 'Live video', _onOff(v)),
+            ),
+            _gap,
+            OptionSwitch(
               title: 'Let family watch live',
               hint: 'You hear who starts watching',
               value: AppSettings.letFamilyWatch,

@@ -48,6 +48,7 @@ dependencies:
   google_sign_in_android: 7.2.7
   record: 6.2.1
   sensors_plus: 6.1.2
+  flutter_webrtc: ^1.7.0
 
 dev_dependencies:
   flutter_test:

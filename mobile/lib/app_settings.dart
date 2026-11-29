@@ -68,6 +68,11 @@ class AppSettings {
   /// blind users, who cannot look for buttons. Nothing is recorded or stored.
   static bool voiceControl = true;
 
+  /// Stream the camera LIVE to the AI server with WebRTC (step 6.20b). The family can
+  /// watch it on the server's live page, faces blurred by the server. Nothing is recorded.
+  /// Off: the app only sends a photo every few seconds, as before.
+  static bool liveVideo = true;
+
   /// Vibration mode = information also (or only) as Morse vibrations (step 6.3).
   static bool get vibrationMode => receiveBy != ReceiveBy.voice;
 
@@ -93,6 +98,7 @@ class AppSettings {
         'keepPictures': keepPictures,
         'recordVideo': recordVideo,
         'voiceControl': voiceControl,
+        'liveVideo': liveVideo,
       };
 
   /// Reads the settings saved in Firestore. Anything missing keeps its default.
@@ -115,6 +121,7 @@ class AppSettings {
     keepPictures = map['keepPictures'] as bool? ?? keepPictures;
     recordVideo = map['recordVideo'] as bool? ?? recordVideo;
     voiceControl = map['voiceControl'] as bool? ?? voiceControl;
+    liveVideo = map['liveVideo'] as bool? ?? liveVideo;
   }
 
   /// Back to the defaults (used after Sign out, so the next user starts clean).
@@ -135,6 +142,7 @@ class AppSettings {
     keepPictures = false;
     recordVideo = false;
     voiceControl = true;
+    liveVideo = true;
   }
 
   static T _byName<T extends Enum>(List<T> values, Object? name, T fallback) {

@@ -231,7 +231,21 @@ class _Menu extends StatelessWidget {
             _item(DashboardPage.sessions, 'Sessions', AppIcons.sessions),
             _item(DashboardPage.stats, 'Stats', Icons.insights_outlined),
             if (isOwner) _item(DashboardPage.settings, 'Settings', AppIcons.settings),
-            if (isOwner) _searchItem(),
+            if (isOwner)
+              _serverItem(
+                url: searchUrl,
+                label: 'Search frames',
+                icon: Icons.image_search_outlined,
+                tooltip: 'Search the frames the AI server kept ($searchUrl). Works on the same Wi-Fi as the server.',
+              ),
+            // Step 6.20: the phone's live video (WebRTC), faces blurred by the server.
+            if (isOwner)
+              _serverItem(
+                url: searchUrl.replaceFirst(RegExp(r'/memory$'), '/live'),
+                label: 'Live video',
+                icon: Icons.videocam_outlined,
+                tooltip: 'Watch the phone camera live, faces blurred. Works on the same Wi-Fi as the server.',
+              ),
             const Spacer(),
             Container(
               padding: const EdgeInsets.all(12),
@@ -277,35 +291,36 @@ class _Menu extends StatelessWidget {
     );
   }
 
-  /// "Search frames": opens the AI server's memory search page in a new tab (step 6.18).
-  /// It is on the laptop's server, so it works on the same Wi-Fi as the server.
-  Widget _searchItem() {
+  /// A page of the AI server, opened in a new tab: "Search frames" (step 6.18) and
+  /// "Live video" (step 6.20). They are on the laptop's server, so they work on the same
+  /// Wi-Fi as the server (the https dashboard cannot talk to an http server itself).
+  Widget _serverItem({required String url, required String label, required IconData icon, required String tooltip}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Tooltip(
-        message: 'Search the frames the AI server kept ($searchUrl). Works on the same Wi-Fi as the server.',
+        message: tooltip,
         child: Semantics(
           button: true,
           link: true,
-          label: 'Search frames, opens in a new tab',
+          label: '$label, opens in a new tab',
           excludeSemantics: true,
-          onTap: () => web.window.open(searchUrl, '_blank'),
+          onTap: () => web.window.open(url, '_blank'),
           child: Material(
             color: Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
-              onTap: () => web.window.open(searchUrl, '_blank'),
+              onTap: () => web.window.open(url, '_blank'),
               child: SizedBox(
                 height: 46,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     children: [
-                      const Icon(Icons.image_search_outlined, color: AppColors.border, size: 22),
+                      Icon(icon, color: AppColors.border, size: 22),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Text('Search frames',
+                        child: Text(label,
                             style: AppText.wBody.copyWith(color: AppColors.border), overflow: TextOverflow.ellipsis),
                       ),
                       const Icon(Icons.open_in_new, color: AppColors.border, size: 16),

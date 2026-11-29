@@ -204,22 +204,33 @@ def answer(photo: Image.Image, question: str, seen: list = None, wait: float = 0
 DETAIL_WORDS = ["color", "colour", "what kind", "what type", "which kind", "made of", "wearing",
                 "open", "closed", "look like", "looks like", "what is on", "what's on", "whats on",
                 "on the table", "on the wall", "in my hand", "holding", "brand", "full", "empty",
-                "describe in detail", "more detail"]
+                "describe in detail", "more detail",
+                # step 6.20d: French and Arabic (the question is then translated by Whisper)
+                "couleur", "ouvert", "ouverte", "fermé", "fermée", "ferme", "sac", "quel genre",
+                "sur la table", "dans ma main", "porte-t-il", "plein", "vide",
+                "لون", "اللون", "مفتوح", "مفتوحة", "مسكر", "مسكّر", "مسكرة", "مقفول", "مسدود",
+                "شنطة", "كيس", "عالطاولة", "على الطاولة", "بإيدي", "فاضي", "مليان"]
 QUESTION_START = ["what", "what's", "whats", "which", "who", "is", "are", "does", "do", "can",
-                  "could", "how", "where", "tell me", "describe"]
+                  "could", "how", "where", "tell me", "describe",
+                  # step 6.20d: French and Arabic
+                  "est-ce", "est-ce-que", "qu'est-ce", "quel", "quelle", "quels", "quelles", "où",
+                  "comment", "combien", "y", "dis-moi", "décris",
+                  "شو", "شو في", "هل", "وين", "في", "كم", "أي", "اي", "مين", "قلي", "خبرني"]
 
 
 def wants_details(question: str) -> bool:
     """'What color is the couch?' -> the rules would only say where the couch is: ask the VLM."""
     q = f" {(question or '').lower()} "
-    return any(f" {w}" in q for w in DETAIL_WORDS)
+    q = re.sub(r"[؟?!.,،]", " ", q)
+    return any(f" {w}" in q or f"ال{w}" in q for w in DETAIL_WORDS)
 
 
 def looks_like_question(heard: str) -> bool:
     """Voice control hears everything (people talking nearby): the VLM only answers what
     clearly is a question to the app."""
     words = (heard or "").lower().strip().split()
-    return bool(words) and (words[0].strip(",.?!") in QUESTION_START or heard.strip().endswith("?"))
+    return bool(words) and (words[0].strip(",.?!؟") in QUESTION_START
+                            or heard.strip().endswith(("?", "؟")))
 
 
 def as_sentence(text: str) -> str:
