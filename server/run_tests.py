@@ -83,8 +83,9 @@ def check(number, title, path, files, fields, must_have=None, must_not_have=None
     problems = []
     if got_status != status:
         problems.append(f"status {got_status}, expected {status}")
-    if must_have and must_have not in str(answer):
-        problems.append(f'missing "{must_have}"')
+    wanted = must_have if isinstance(must_have, tuple) else (must_have,)   # a tuple = any of them
+    if must_have and not any(w in str(answer) for w in wanted):
+        problems.append(f'missing "{" or ".join(wanted)}"')
     if must_not_have and must_not_have in str(answer):
         problems.append(f'should not contain "{must_not_have}"')
     if under_ms and total and total > under_ms:
@@ -124,8 +125,9 @@ except Exception as problem:
 check(2, "4.11 a normal photo is accepted", "/describe", {"image": "test_good.png"},
       {"language": "ar", "session_id": "t1"})
 
-check(3, "4.11 a dark photo", "/describe", {"image": "p4_dark.png"},
-      {"language": "ar", "session_id": "t2"}, must_have="الضو خافت")
+# Step 6.16: a dark photo is rescued (brightened) when it can be; only a black one is "too dark".
+check(3, "4.11 + 6.16 a dark photo: rescued, or 'too dark'", "/describe", {"image": "p4_dark.png"},
+      {"language": "ar", "session_id": "t2"}, must_have=("rescued from dark", "الضو خافت"))
 
 check(4, "4.11 a covered camera", "/describe", {"image": "test_covered.png"},
       {"language": "ar", "session_id": "t3"}, must_have="يغطّي")

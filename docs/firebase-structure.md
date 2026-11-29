@@ -1,4 +1,4 @@
-# Firebase structure (version 1.8)
+# Firebase structure (version 1.9)
 
 ## Firestore
 
@@ -67,7 +67,15 @@ A session counts as **live** on the web only if `live == true` **and** `lastAt` 
 
 Not used. Decision 4.10 (updated in step 6.13): **no recording is ever stored, and no image unless
 the user turns on "Keep pictures for replay"** (off by default). Then each event keeps one small
-picture for 7 days, deleted by the phone at the next session start. The server stores nothing. The only picture is the live-watching frame above: it exists only while someone
+picture for 7 days, deleted by the phone at the next session start. The server stores nothing.
+
+**Faces are always blurred (step 6.15).** Every picture is prepared on the phone by
+`privacy_blur.dart` before it is saved (live/now, events.image, frames): the AI server finds
+the faces in every photo (`server/faces.py`, OpenCV YuNet) and sends them in /describe as
+"faces"; the phone adds the head of every "person" as a backup and pixelates those areas.
+If the server did not check the faces ("faces" missing or null), the picture is not saved at
+all. Question answers (/ask) have no face check, so a question never keeps a picture.
+So Firestore, the web Live/Replay/Video and downloaded videos never contain a clear face. The only picture is the live-watching frame above: it exists only while someone
 watches, is replaced every time and is deleted when nobody watches or the session ends.
 
 ## Who writes
@@ -90,3 +98,24 @@ Security rules: `docs/firestore.rules`.
   profile and sessions, never write. Accepting needs an invite for the member's own **verified** email.
 - Events (step 6.8): written by the phone as the owner, so rule v1 already allows it, and v2 lets family
   read them. The server needs no Firebase key at all.
+
+## Server memory (step 6.18), not in Firebase
+
+The doctor's PDF asks for a multimedia database that "stores frames with text, objects and
+time, and finds them by time or by meaning". It lives on the AI server, which sees every photo:
+
+```
+server/memory.db   (SQLite, in .gitignore, never on GitHub)
+frames: id, session, at (time), said (the sentence), read (OCR text of signs/papers),
+        objects (json, with boxes), vector (multilingual meaning vector), jpeg (480 px,
+        FACES BLURRED; no picture at all if the faces were not checked), width, height
+```
+
+- Only **useful** frames: sharp (not shaky), new (the scene changed), informative (objects found);
+  at most one every 3 s per session, plus the text read later by OCR.
+- **Deleted after 7 days** (checked every hour), or at once from the search page.
+- **Search by meaning:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+  ("exit" also finds "sortie" and "مخرج"); without it, a word search.
+- **Questions about the past** (/ask, /command): "what was written on the door I just passed?",
+  "شو كان مكتوب؟", "did I pass a bin?" -> the best frame of the session in the last 30 minutes.
+- **Search page:** `http://<server>:8000/memory`, opened from the dashboard menu "Search frames".

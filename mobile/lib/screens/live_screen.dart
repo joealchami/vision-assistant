@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -16,6 +15,7 @@ import '../services/auth_service.dart';
 import '../services/command_api.dart';
 import '../services/describe_api.dart';
 import '../services/live_share.dart';
+import '../services/phone_camera.dart';
 import '../services/photo_tools.dart';
 import '../services/session_store.dart';
 import '../services/settings_store.dart';
@@ -56,7 +56,7 @@ class LiveScreen extends StatefulWidget {
 }
 
 class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
-  CameraController? _camera;
+  PhoneCamera? _camera; // live video (WebRTC) or photos only (step 6.20b)
   String? _cameraError;
 
   // ---------- What the screen shows ----------
@@ -121,7 +121,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     SessionStore.end(); // the camera closes: the session ends in Firebase
     unawaited(_voice?.dispose());
     unawaited(_recorder.dispose());
-    _camera?.dispose();
+    unawaited(_camera?.dispose());
     Speaker.instance.stop();
     MorseTeller.instance.stop();
     super.dispose();
@@ -142,7 +142,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       SessionStore.end(); // app in the background: this session is over
       if (camera != null) {
         _camera = null;
-        camera.dispose();
+        unawaited(camera.dispose());
         if (mounted) setState(() {});
       }
     } else if (state == AppLifecycleState.resumed && _camera == null) {
@@ -152,18 +152,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   Future<void> _startCamera() async {
     try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) {
-        setState(() => _cameraError = 'No camera found on this device.');
-        return;
-      }
-      // Use the back camera: it points where the user is going.
-      final back = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
-        orElse: () => cameras.first,
-      );
-      final controller = CameraController(back, ResolutionPreset.medium, enableAudio: false);
-      await controller.initialize();
+      // Step 6.20b: live video to the server (WebRTC), or photos only (Settings -> Live video).
+      final controller = await PhoneCamera.open(liveVideo: AppSettings.liveVideo);
       if (!mounted) {
         await controller.dispose();
         return;
@@ -183,11 +173,38 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       // A new session starts every time the camera opens (and after the background).
       _sessionId = _newSessionId();
       SessionStore.start(_sessionId);
+      controller.startStreaming(_sessionId); // live video: the server sees what the camera sees
       // Live watching (step 6.5d): say who starts watching from the web.
       LiveShare.instance.start(_sessionId, onFamilyJoined: _familyJoined);
       _pausedByVoice = false; // a new session always starts describing
       _startLoop();
       _startVoice();
+    } on CameraUnavailable catch (e) {
+      if (mounted) setState(() => _cameraError = e.message);
+    } on CameraException catch (e) {
+      if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
+    }
+  }
+
+  /// Settings -> "Live video" changed: open the camera the other way, same session.
+  Future<void> _switchCameraKind() async {
+    final old = _camera;
+    if (old == null || old.isLive == AppSettings.liveVideo) return;
+    setState(() => _camera = null);
+    await old.dispose();
+    try {
+      final camera = await PhoneCamera.open(liveVideo: AppSettings.liveVideo);
+      if (!mounted) {
+        await camera.dispose();
+        return;
+      }
+      setState(() {
+        _camera = camera;
+        _cameraError = null;
+      });
+      camera.startStreaming(_sessionId);
+    } on CameraUnavailable catch (e) {
+      if (mounted) setState(() => _cameraError = e.message);
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
     }
@@ -233,8 +250,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   Future<void> _describe({required String trigger}) async {
     final camera = _camera;
-    if (camera == null || !camera.value.isInitialized) return;
-    if (_waitingForServer || camera.value.isTakingPicture) return; // never two at once
+    if (camera == null || !camera.ready) return;
+    if (_waitingForServer || camera.busy) return; // never two at once
     _waitingForServer = true;
 
     // If a tap takes more than 2 seconds, say "One moment" so the user knows.
@@ -246,10 +263,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
 
     try {
-      // 1. Take the photo, read it, then delete the file (privacy + phone storage).
-      final file = await camera.takePicture();
-      final cameraJpeg = await file.readAsBytes();
-      unawaited(File(file.path).delete().then((_) {}, onError: (_) {}));
+      // 1. Take the photo (a frame of the live video, or a camera photo whose file is
+      //    deleted at once: privacy + phone storage).
+      final cameraJpeg = await camera.takeJpeg();
+      if (cameraJpeg == null) {
+        oneMoment?.cancel();
+        return;
+      }
 
       // 2. Upright, JPEG, longest side 640 px (as in the API contract).
       final photo = await preparePhoto(cameraJpeg);
@@ -324,6 +344,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         objects: result.rawObjects,
         serverMs: result.serverMs,
         photo: _resultPhoto,
+        faces: result.faces, // blurred before saving (step 6.15)
       );
     }
 
@@ -353,6 +374,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           objects: result.rawObjects,
           serverMs: result.serverMs,
           photo: _resultPhoto,
+          faces: result.faces,
         );
         final isStop = result.alertLevel == AlertLevel.stop;
         // In vibration mode the Morse message starts with the same long buzz,
@@ -559,15 +581,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// Takes the photo for the question (waits if a description photo is being taken).
   Future<Uint8List?> _photoForQuestion() async {
-    for (var i = 0; i < 20 && (_waitingForServer || (_camera?.value.isTakingPicture ?? false)); i++) {
+    for (var i = 0; i < 20 && (_waitingForServer || (_camera?.busy ?? false)); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 150));
     }
     final camera = _camera;
-    if (camera == null || !camera.value.isInitialized) return null;
+    if (camera == null || !camera.ready) return null;
     try {
-      final file = await camera.takePicture();
-      final bytes = await file.readAsBytes();
-      unawaited(File(file.path).delete().then((_) {}, onError: (_) {}));
+      final bytes = await camera.takeJpeg();
+      if (bytes == null) return null;
       return await preparePhoto(bytes);
     } catch (e) {
       debugPrint('Vision Assistant: no photo for the question ($e)');
@@ -805,7 +826,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final camera = _camera;
-    final cameraOn = camera != null && camera.value.isInitialized;
+    final cameraOn = camera != null && camera.ready;
 
     return Scaffold(
       backgroundColor: AppColors.camera,
@@ -824,7 +845,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 // Settings -> To ask a question -> Double-tap the screen (step 6.6)
                 onDoubleTap: cameraOn && AppSettings.askMode == AskMode.doubleTap ? _askPressed : null,
                 child: cameraOn
-                    ? _fullScreenPreview(camera)
+                    ? camera!.preview(ObjectOverlay(objects: _objects))
                     : Center(
                         child: Text(
                           _cameraError ?? 'Starting the camera...',
@@ -852,7 +873,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   children: [
                     Row(
                       children: [
-                        _livePill(cameraOn),
+                        _livePill(cameraOn, camera),
                         const Spacer(),
                         if (kDebugMode) ...[_testQuestionButton(), const SizedBox(width: AppSpace.s2)],
                         _settingsButton(),
@@ -977,6 +998,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       return;
     }
     setState(() => _status = _autoStatus); // e.g. "Auto · every 3 seconds"
+    await _switchCameraKind(); // step 6.20b: "Live video" turned on or off
+    if (!mounted) return;
     _startLoop();
     if (AppSettings.voiceControl) {
       _startVoice();
@@ -986,7 +1009,17 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _livePill(bool cameraOn) {
+  Widget _livePill(bool cameraOn, PhoneCamera? camera) {
+    if (camera == null || !camera.isLive) return _pill(cameraOn, cameraOn ? 'Live · camera on' : 'Camera off');
+    // Step 6.20b: say whether the live video really reaches the server.
+    return ValueListenableBuilder<bool>(
+      valueListenable: camera.streamingNow,
+      builder: (context, streaming, _) =>
+          _pill(cameraOn, streaming ? 'Live video · streaming' : 'Live · camera on'),
+    );
+  }
+
+  Widget _pill(bool cameraOn, String label) {
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1007,33 +1040,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(width: AppSpace.s2),
           Text(
-            cameraOn ? 'Live · camera on' : 'Camera off',
+            label,
             style: AppText.mCaption.copyWith(color: AppColors.navy, fontWeight: FontWeight.w700),
           ),
         ],
-      ),
-    );
-  }
-
-  /// Makes the camera image cover the whole screen without stretching it.
-  /// The object boxes sit inside the same box as the image, so they line up with it.
-  Widget _fullScreenPreview(CameraController camera) {
-    final size = camera.value.previewSize;
-    if (size == null) return CameraPreview(camera);
-    return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          // The camera reports its size in landscape; the phone is portrait.
-          width: size.height,
-          height: size.width,
-          child: Stack(
-            children: [
-              Positioned.fill(child: CameraPreview(camera)),
-              Positioned.fill(child: ObjectOverlay(objects: _objects)),
-            ],
-          ),
-        ),
       ),
     );
   }
