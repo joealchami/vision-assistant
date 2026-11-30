@@ -11,7 +11,12 @@ from ultralytics import YOLO
 
 # Our own model, trained on our 18 classes (step 4.5b).
 # To compare with the old pretrained one, put back: "yolov8n-oiv7.pt"
-MODEL_PATH = "nav_v1.pt"
+# Step 4.5c: nav_v2 was fine-tuned from nav_v1 with 6,484 more door photos (Roboflow
+# "door and stairs", CC BY 4.0) and two new classes, door-open and door-half-open, so the
+# assistant can answer "is the door open or closed?". On our 12 university photos it finds
+# 63% of the objects against 59% for nav_v1. The old model is still here:
+#   PowerShell:  $env:YOLO_MODEL="nav_v1.pt"
+MODEL_PATH = os.getenv("YOLO_MODEL", "nav_v2.pt")
 # Step 7.5: the photo is shrunk to this before YOLO. Smaller is faster, but a far object
 # becomes a few pixels and is missed. Measured on 12 real photos from the university:
 #   416 px: 41% found, 55 ms     640 px: 35%, 80 ms     960 px: 47%, 140 ms
@@ -24,9 +29,13 @@ BASE_CONF = 0.20     # YOLO gives us everything above 20%, then each class has i
 MIN_CONF = {
     "person": 0.25,  # missed people: accept a bit less sure (missing a person is worse)
     "door": 0.30,    # windows were taken for doors
+    # Step 4.5c: nav_v2 also knows an open and a half-open door.
+    "door-open": 0.30,
+    "door-half-open": 0.30,
     "bin": 0.50,     # false bins
 }
 DEFAULT_CONF = 0.30
+STAIRS_MIN_BOTTOM = 0.70  # see keep() below
 DOOR_MIN_BOTTOM = 0.45   # a door reaches the lower part of the photo; a window usually doesn't.
                          # Step 4.2: 0.55 / 0.60 found only 2 of 10 real doors on our own photos
                          # and rejected nothing, so both were relaxed. 0.30 / 0.45 finds 5 of 10
@@ -54,17 +63,20 @@ OBSTACLES = {"person", "chair", "table", "car", "bus", "truck", "motorcycle",
 
 # Name when there is ONE: "a chair", "stairs", "une chaise", "باب" (no "1 stairs")
 ONE = {
-    "en": {"person": "a person", "chair": "a chair", "table": "a table", "door": "a door",
+    "en": {"person": "a person", "chair": "a chair", "table": "a table", "door": "a door", "door-open": "an open door",
+           "door-half-open": "a half-open door",
            "stairs": "stairs", "car": "a car", "bus": "a bus", "truck": "a truck",
            "motorcycle": "a motorcycle", "bicycle": "a bicycle", "pole": "a pole", "tree": "a tree",
            "bench": "a bench", "bin": "a bin", "traffic light": "a traffic light", "cone": "a cone",
            "couch": "a couch", "sign": "a sign"},
-    "ar": {"person": "شخص", "chair": "كرسي", "table": "طاولة", "door": "باب", "stairs": "درج",
+    "ar": {"person": "شخص", "chair": "كرسي", "table": "طاولة", "door": "باب", "door-open": "باب مفتوح",
+           "door-half-open": "باب نصف مفتوح", "stairs": "درج",
            "car": "سيارة", "bus": "باص", "truck": "شاحنة", "motorcycle": "دراجة نارية",
            "bicycle": "دراجة هوائية", "pole": "عمود", "tree": "شجرة", "bench": "مقعد",
            "bin": "حاوية نفايات", "traffic light": "إشارة سير", "cone": "مخروط", "couch": "كنبة",
            "sign": "لافتة"},
-    "fr": {"person": "une personne", "chair": "une chaise", "table": "une table", "door": "une porte",
+    "fr": {"person": "une personne", "chair": "une chaise", "table": "une table", "door": "une porte", "door-open": "une porte ouverte",
+           "door-half-open": "une porte entrouverte",
            "stairs": "un escalier", "car": "une voiture", "bus": "un bus", "truck": "un camion",
            "motorcycle": "une moto", "bicycle": "un vélo", "pole": "un poteau", "tree": "un arbre",
            "bench": "un banc", "bin": "une poubelle", "traffic light": "un feu de circulation",
@@ -74,21 +86,27 @@ ONE = {
 # (singular, plural): the plural is used with a number, "3 chairs"
 NAMES = {
     "en": {"person": ("person", "people"), "chair": ("chair", "chairs"), "table": ("table", "tables"),
-           "door": ("door", "doors"), "stairs": ("stairs", "stairs"), "car": ("car", "cars"),
+           "door": ("door", "doors"),
+           "door-open": ("open door", "open doors"),
+           "door-half-open": ("half-open door", "half-open doors"), "stairs": ("stairs", "stairs"), "car": ("car", "cars"),
            "bus": ("bus", "buses"), "truck": ("truck", "trucks"), "motorcycle": ("motorcycle", "motorcycles"),
            "bicycle": ("bicycle", "bicycles"), "pole": ("pole", "poles"), "tree": ("tree", "trees"),
            "bench": ("bench", "benches"), "bin": ("bin", "bins"),
            "traffic light": ("traffic light", "traffic lights"), "cone": ("cone", "cones"),
            "couch": ("couch", "couches"), "sign": ("sign", "signs")},
     "ar": {"person": ("شخص", "أشخاص"), "chair": ("كرسي", "كراسي"), "table": ("طاولة", "طاولات"),
-           "door": ("باب", "أبواب"), "stairs": ("درج", "أدراج"), "car": ("سيارة", "سيارات"),
+           "door": ("باب", "أبواب"),
+           "door-open": ("باب مفتوح", "أبواب مفتوحة"),
+           "door-half-open": ("باب نصف مفتوح", "أبواب نصف مفتوحة"), "stairs": ("درج", "أدراج"), "car": ("سيارة", "سيارات"),
            "bus": ("باص", "باصات"), "truck": ("شاحنة", "شاحنات"), "motorcycle": ("دراجة نارية", "دراجات نارية"),
            "bicycle": ("دراجة هوائية", "دراجات هوائية"), "pole": ("عمود", "أعمدة"), "tree": ("شجرة", "أشجار"),
            "bench": ("مقعد", "مقاعد"), "bin": ("حاوية نفايات", "حاويات نفايات"),
            "traffic light": ("إشارة سير", "إشارات سير"), "cone": ("مخروط", "مخاريط"),
            "couch": ("كنبة", "كنبات"), "sign": ("لافتة", "لافتات")},
     "fr": {"person": ("personne", "personnes"), "chair": ("chaise", "chaises"), "table": ("table", "tables"),
-           "door": ("porte", "portes"), "stairs": ("escalier", "escaliers"), "car": ("voiture", "voitures"),
+           "door": ("porte", "portes"),
+           "door-open": ("porte ouverte", "portes ouvertes"),
+           "door-half-open": ("porte entrouverte", "portes entrouvertes"), "stairs": ("escalier", "escaliers"), "car": ("voiture", "voitures"),
            "bus": ("bus", "bus"), "truck": ("camion", "camions"), "motorcycle": ("moto", "motos"),
            "bicycle": ("vélo", "vélos"), "pole": ("poteau", "poteaux"), "tree": ("arbre", "arbres"),
            "bench": ("banc", "bancs"), "bin": ("poubelle", "poubelles"),
@@ -183,7 +201,11 @@ def keep(name, conf, box):
     """Step 4.7 fixes: each class has its own minimum, and a door must reach the lower part."""
     if conf < MIN_CONF.get(name, DEFAULT_CONF):
         return False
-    if name == "door" and box[3] < DOOR_MIN_BOTTOM:
+    # Step 4.5c: the blinds on a door read as stairs (0.60 sure). Real stairs are under your
+    # feet, so their box reaches the lower part of the photo; that false one stopped at 0.59.
+    if name == "stairs" and box[3] < STAIRS_MIN_BOTTOM:
+        return False
+    if name.startswith("door") and box[3] < DOOR_MIN_BOTTOM:
         return False                      # high up in the photo: probably a window
     return True
 
