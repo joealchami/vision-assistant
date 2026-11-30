@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 
 import 'firebase_options.dart';
 import 'screens/app_start.dart';
+import 'services/remote_log.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  RemoteLog.install(); // step 6.23: the app's messages also appear in the server's terminal
 
   // Portrait only: "left" and "right" in the descriptions must stay correct.
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);

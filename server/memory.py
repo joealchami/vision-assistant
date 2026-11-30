@@ -39,6 +39,9 @@ _lock = threading.Lock()
 _model = None
 _model_state = "not loaded"        # "loading", "ready", or why it is not available
 _last_stored: dict[str, float] = {}
+_last_look: dict = {}          # step 6.21: session -> (picture fingerprint, object names, time)
+SAME_LOOK = 0.12               # under 12% different pixels (16x16 fingerprint) = the same picture
+SAME_LOOK_FOR = 60.0           # s: after a minute, the same place is stored again (time search)
 _last_cleanup = 0.0
 
 
@@ -126,6 +129,24 @@ def _thumbnail(photo):
 
 
 # ------------------------------------------------------------------ storing
+def _fingerprint(photo):
+    """16x16 grey picture -> which pixels are brighter than the average (256 yes/no)."""
+    small = np.asarray(photo.convert("L").resize((16, 16)), dtype=np.float32)
+    return small > small.mean()
+
+
+def _same_as_last(session: str, look, names, now: float) -> bool:
+    """Step 6.21: the doctor asks to keep only NEW frames. Standing still in front of a door
+    stored the same door every few seconds; now an almost identical picture with the same
+    objects, less than a minute after the last kept one, is skipped."""
+    last = _last_look.get(session)
+    if last is None:
+        return False
+    last_look, last_names, at = last
+    return (now - at < SAME_LOOK_FOR and set(names) == last_names
+            and float(np.mean(look != last_look)) < SAME_LOOK)
+
+
 def remember(session: str, photo, said: str, objects: list, faces, read: str = ""):
     """Store one useful frame. faces = None means they were not checked: then the
     frame is stored WITHOUT its picture (never an unblurred face)."""
@@ -134,8 +155,12 @@ def remember(session: str, photo, said: str, objects: list, faces, read: str = "
         return None
     if not read and quality.softness(photo) > SHARP_ENOUGH:   # step 6.18b: a soft photo is not useful
         return None
-    _last_stored[session] = now
     names = [o.get("name", "") for o in objects]
+    look = _fingerprint(photo)
+    if not read and _same_as_last(session, look, names, now):   # step 6.21: not new
+        return None
+    _last_stored[session] = now
+    _last_look[session] = (look, set(names), now)
     clean = [{k: o.get(k) for k in ("name", "position", "distance_m", "hazard", "box", "text")}
              for o in objects]
     jpeg, size = (None, (0, 0))
@@ -370,6 +395,7 @@ if __name__ == "__main__":
     photo = Image.new("RGB", (640, 480), (180, 180, 180))
     remember(s, photo, "In front of you: a door, about 2 meters.", [{"name": "door", "box": [0.3, 0.1, 0.6, 0.9]}], [])
     _last_stored.clear()
+    _last_look.clear()
     remember(s, photo, "On your left: a chair.", [{"name": "chair"}], [])
     add_text(s, "SORTIE")
     for q in ["exit", "مخرج", "chair", "what was written on the door I just passed"]:

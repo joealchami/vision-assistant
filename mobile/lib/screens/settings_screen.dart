@@ -95,6 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Applies a change, saves it, then says "setting, value." with the new voice settings.
   Future<void> _change(VoidCallback apply, String setting, String value) async {
+    _voice.deafFor(const Duration(seconds: 4)); // step 6.22: the change is read aloud now
     setState(apply);
     SettingsStore.save();
     await Speaker.instance.configure(language: AppSettings.language, speed: AppSettings.speechSpeed);

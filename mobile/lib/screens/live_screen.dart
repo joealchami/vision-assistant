@@ -76,6 +76,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   // ---------- Asking by voice (step 6.6) ----------
   final QuestionRecorder _recorder = QuestionRecorder();
   bool _starting = false; // between the press and the microphone being on
+  Future<void>? _closing; // step 6.26: the camera that is still closing (app in the background)
+  bool _opening = false; // step 6.26: the camera is being opened: never twice at once
   bool _listening = false; // recording the question
   bool _thinking = false; // the question is on its way to the server
   Future<Uint8List?>? _questionPhoto; // the photo taken when the question started
@@ -120,6 +122,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _stopLoop();
     SessionStore.end(); // the camera closes: the session ends in Firebase
     unawaited(_voice?.dispose());
+    Speaker.instance.listenGap = Duration.zero;
     unawaited(_recorder.dispose());
     unawaited(_camera?.dispose());
     Speaker.instance.stop();
@@ -136,21 +139,40 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final camera = _camera;
+    debugPrint('Vision Assistant: app ${state.name}');
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _stopLoop();
       unawaited(_voice?.pause()); // never listen in the background
       SessionStore.end(); // app in the background: this session is over
       if (camera != null) {
         _camera = null;
-        unawaited(camera.dispose());
+        _closing = camera.dispose(); // step 6.26: the next opening waits for it
         if (mounted) setState(() {});
       }
     } else if (state == AppLifecycleState.resumed && _camera == null) {
-      _startCamera();
+      unawaited(_comeBack());
     }
   }
 
+  /// Step 6.26: back from the background. First let the old camera finish closing (live
+  /// video holds it a little longer), then open it again. Voice control listens again
+  /// even if the camera cannot open, so the user can still talk to the app.
+  Future<void> _comeBack() async {
+    final closing = _closing;
+    _closing = null;
+    if (closing != null) {
+      try {
+        await closing.timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    if (!mounted || _camera != null) return;
+    await _startCamera();
+    if (mounted && _camera == null) _startVoice();
+  }
+
   Future<void> _startCamera() async {
+    if (_opening) return; // already opening (two "resumed" in a row)
+    _opening = true;
     try {
       // Step 6.20b: live video to the server (WebRTC), or photos only (Settings -> Live video).
       final controller = await PhoneCamera.open(liveVideo: AppSettings.liveVideo);
@@ -183,6 +205,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _cameraError = e.message);
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'The camera could not start (${e.code}).');
+    } catch (e) {
+      debugPrint('Vision Assistant: the camera could not start ($e)');
+      if (mounted) setState(() => _cameraError = 'The camera could not start.');
+    } finally {
+      _opening = false;
     }
   }
 
@@ -692,6 +719,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   void _startVoice() {
     if (!AppSettings.voiceControl) return;
+    // Step 6.22: a short silence after each description, so the user can talk to the app.
+    Speaker.instance.listenGap = const Duration(milliseconds: 3500);
     _voice ??= VoiceControl(
       screen: 'live',
       sessionId: () => _sessionId,
@@ -1006,6 +1035,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     } else {
       unawaited(_voice?.dispose()); // turned off in Settings
       _voice = null;
+      Speaker.instance.listenGap = Duration.zero; // no need to leave silences
     }
   }
 

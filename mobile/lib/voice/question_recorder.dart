@@ -24,6 +24,7 @@ class QuestionRecorder {
   DateTime _lastVoice = DateTime.now();
   double? _noise; // the room's background level, in dB (voice control, step 6.14)
   int _voicePieces = 0; // how many 200 ms pieces had a voice
+  int _levelsSeen = 0; // step 6.23: to print the microphone level every 2 s
 
   bool get isRecording => _path != null;
 
@@ -57,16 +58,35 @@ class QuestionRecorder {
       _maxTimer = Timer(const Duration(seconds: 10), onAutoStop);
       _levels = _recorder.onAmplitudeChanged(const Duration(milliseconds: 200)).listen((level) {
         final now = DateTime.now();
-        final db = level.current;
+        // Step 6.25: the FIRST reading of a starting microphone can be -Infinity (no sound
+        // at all yet). It was taken as the background level, the sums gave NaN ("not a
+        // number"), the bar became NaN and no voice was EVER above it: voice control heard
+        // nothing until the page was closed. Such a reading now counts as silence, and it is
+        // never learned as the background.
+        final noSound = !level.current.isFinite;
+        final db = noSound ? -160.0 : level.current;
+        if (_noise != null && !_noise!.isFinite) _noise = null;
         // About -35 dB and louder = someone is speaking (the emulator's laptop mic is quiet).
         // Voice control (ignoreNoise): the background level is learned all the time
-        // (fan, TV, street), and only a sound 15 dB louder than it, and at least
-        // -30 dB, is a voice: someone talking close to the phone.
+        // (fan, TV, street), and only a sound clearly louder than it is a voice: someone
+        // talking close to the phone. Step 6.22: in a noisy hall the background was so
+        // loud that a normal voice never counted, so the margin is 12 dB (was 15) and the
+        // bar never goes above -20 dB (a voice close to the phone is louder than that).
         var threshold = -35.0;
         if (ignoreNoise) {
           final noise = _noise;
-          _noise = noise == null ? db : (db < noise ? db : noise + (db - noise) * 0.03);
-          threshold = math.max(-30.0, _noise! + 15);
+          if (!noSound) {
+            _noise = noise == null ? db : (db < noise ? db : noise + (db - noise) * 0.03);
+          }
+          // A voice must be 12 dB above the background, and the bar stays between -34 and
+          // -26 dB (a voice close to the phone is about -25 to -3 dB, measured on the A16).
+          final background = _noise ?? -60.0;
+          threshold = math.min(-26.0, math.max(-34.0, background + 12));
+          // Step 6.23: what the microphone hears, every 2 s (shown in the server terminal).
+          if (_levelsSeen++ % 10 == 0) {
+            debugPrint('Vision Assistant: mic ${db.toStringAsFixed(0)} dB · background '
+                '${background.toStringAsFixed(0)} dB · a voice must be above ${threshold.toStringAsFixed(0)} dB');
+          }
         }
         if (db > threshold) {
           _voicePieces++;

@@ -45,6 +45,29 @@ class VoiceControl {
   final bool askServer;
 
   Future<Uint8List?>? _photoNow; // taken WHILE the user speaks, so it is ready at the end
+  DateTime _deafUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastWaitLog = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Step 6.23: why voice control is not listening right now (printed every 5 s at most).
+  void _logWait() {
+    final now = DateTime.now();
+    if (now.difference(_lastWaitLog) < const Duration(seconds: 5)) return;
+    _lastWaitLog = now;
+    final why = [
+      if (_paused) 'paused',
+      if (_busy) 'waiting for the server',
+      if (Speaker.instance.isSpeaking) 'the app is speaking',
+      if (now.isBefore(_deafUntil)) 'a setting is being read aloud',
+    ].join(', ');
+    debugPrint('Vision Assistant: voice control ($screen) not listening: $why');
+  }
+
+  /// Step 6.22: do not take what is heard in the next [time] as the user's voice. After a
+  /// switch is changed, the phone's screen reader (TalkBack) reads it aloud, and voice
+  /// control heard it ("Voice control, on, talk to the app ...") and took it for "repeat".
+  void deafFor(Duration time) {
+    _deafUntil = DateTime.now().add(time);
+  }
 
   final QuestionRecorder _recorder = QuestionRecorder();
   bool _running = false;
@@ -57,7 +80,12 @@ class VoiceControl {
     if (_disposed || _running || !AppSettings.voiceControl) return;
     _running = true;
     _paused = false;
-    unawaited(_loop());
+    unawaited(_loop().catchError((Object e) {
+      // Step 6.23: never die silently: say it, and start again.
+      debugPrint('Vision Assistant: voice control ($screen) stopped by an error: $e');
+      _running = false;
+      if (!_disposed && !_paused) Future<void>.delayed(const Duration(seconds: 2), start);
+    }));
     debugPrint('Vision Assistant: voice control on ($screen)');
   }
 
@@ -85,7 +113,8 @@ class VoiceControl {
 
   Future<void> _loop() async {
     while (_running) {
-      if (_paused || _busy || Speaker.instance.isSpeaking) {
+      if (_paused || _busy || Speaker.instance.isSpeaking || DateTime.now().isBefore(_deafUntil)) {
+        _logWait();
         await Future<void>.delayed(const Duration(milliseconds: 300));
         continue;
       }
@@ -137,10 +166,16 @@ class VoiceControl {
         await Future.any([pieceDone.future, Future<void>.delayed(const Duration(milliseconds: 200))]);
       }
       // A real sentence: at least about half a second of voice (a door slam or a cough is shorter).
-      final heardVoice = _recorder.heardVoice && _recorder.voiceMs >= 400;
+      final heardVoice = _recorder.heardVoice && _recorder.voiceMs >= 400; // a word, not a door slam
       final audio = await _recorder.stop();
 
-      if (!userSpeaking || ownVoice || !_running || _paused || audio == null || !heardVoice) {
+      final deaf = DateTime.now().isBefore(_deafUntil); // something was read aloud meanwhile
+      if (userSpeaking || ownVoice) {
+        debugPrint('Vision Assistant: voice control ($screen) piece: user=$userSpeaking own voice=$ownVoice '
+            'voice ${_recorder.voiceMs} ms, sound ${audio?.length ?? 0} bytes'
+            '${deaf ? ', ignored (setting read aloud)' : ''}');
+      }
+      if (!userSpeaking || ownVoice || deaf || !_running || _paused || audio == null || !heardVoice) {
         if (userSpeaking) _userDone();
         _photoNow = null;
         continue; // nobody spoke to the app, or it was the app's own voice

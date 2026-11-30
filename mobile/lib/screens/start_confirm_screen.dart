@@ -56,10 +56,12 @@ class _StartConfirmScreenState extends State<StartConfirmScreen> {
         priority: SpeechPriority.answer,
       );
 
-  void _start() {
+  Future<void> _start() async {
     if (_started) return;
     _started = true;
-    unawaited(_voice.dispose()); // the live screen listens for itself
+    // Step 6.23: the microphone must be FREE before the live screen opens it, else the live
+    // screen's voice control may record only silence.
+    await _voice.dispose();
     widget.onStart();
   }
 

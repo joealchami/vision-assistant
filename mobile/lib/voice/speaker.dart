@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import 'voice_prompts.dart';
@@ -39,6 +40,13 @@ class Speaker {
   /// True while the user is talking to the app (voice control): descriptions
   /// wait, so the app does not talk over the user. Alerts are still spoken.
   bool quiet = false;
+
+  /// Step 6.22: with voice control on, the app stays silent this long after it spoke
+  /// before saying a new DESCRIPTION, so the user has time to talk. In a busy place
+  /// (people moving) the app described non-stop and voice control never got a silent
+  /// moment to listen. Alerts and answers are never delayed.
+  Duration listenGap = Duration.zero;
+  DateTime? _endedAt;
   String? get lastSpoken => _lastSpoken;
 
   Future<void> configure({required AppLanguage language, SpeechSpeed speed = SpeechSpeed.normal}) async {
@@ -59,6 +67,10 @@ class Speaker {
       if (quiet) return false; // the user is talking to the app
       if (isSpeaking) return false; // never interrupt
       if (text == _lastDescription) return false; // scene has not changed
+      final ended = _endedAt;
+      if (listenGap > Duration.zero && ended != null && DateTime.now().difference(ended) < listenGap) {
+        return false; // leave the user time to talk (step 6.22); the next photo says it
+      }
       _lastDescription = text;
     } else if (_current != null && _current!.index > priority.index) {
       return false; // something more important is being spoken
@@ -70,8 +82,18 @@ class Speaker {
     _count++;
     _current = priority;
     _lastSpoken = text;
-    await _tts.speak(text);
-    if (myToken == _token) _current = null; // only the latest speech clears the state
+    // Step 6.23: if the phone's voice never says "finished" (it happens when another app
+    // takes the sound), the app would think it is still talking, and voice control would
+    // wait forever. After a generous time, it counts as finished.
+    final longest = Duration(seconds: 6 + text.length ~/ 6);
+    await _tts.speak(text).timeout(longest, onTimeout: () {
+      debugPrint('Vision Assistant: the voice did not say "finished" after ${longest.inSeconds} s');
+      return null;
+    });
+    if (myToken == _token) {
+      _current = null; // only the latest speech clears the state
+      _endedAt = DateTime.now();
+    }
     return true;
   }
 
@@ -88,6 +110,7 @@ class Speaker {
   Future<void> stop() async {
     _token++;
     _current = null;
+    _endedAt = DateTime.now();
     await _tts.stop();
   }
 }

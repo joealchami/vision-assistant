@@ -716,6 +716,11 @@ async def command(
         heard, spoken, sure = await run_in_threadpool(listener.transcribe_detect, io.BytesIO(sound))
         if looks_arabic(heard):
             spoken = "ar"
+        elif spoken == "ar":
+            # Step 6.21: Whisper said "Arabic" but wrote English letters ("what is in front of
+            # me"): it was English (or French) with an accent, not Arabic. Without this, the app
+            # switched to Arabic for an English question.
+            spoken = language if language != "ar" else "en"
         understood = bool(commands.understand_command(heard)[0] or asker.understand(heard)[0]
                           or (spoken == "en" and vlm.looks_like_question(heard)))
         # Step 6.19d: English with a Lebanese accent was sometimes taken for Arabic, SURE of it,
@@ -875,6 +880,18 @@ def memory_status():
 @app.get("/memory/sessions")
 def memory_sessions():
     return memory.sessions()
+
+
+@app.post("/debug/log")
+async def phone_log(request: Request):
+    """Step 6.23: the app's own messages, printed here (voice control, live video...)."""
+    try:
+        lines = (await request.json()).get("lines") or []
+    except Exception:
+        lines = []
+    for line in lines[:300]:
+        print(f"PHONE {str(line)[:300]}")
+    return {"ok": True}
 
 
 @app.get("/vlm/status")

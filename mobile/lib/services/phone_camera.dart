@@ -56,8 +56,16 @@ abstract class PhoneCamera {
 
   static Future<PhoneCamera> open({required bool liveVideo}) async {
     if (liveVideo) {
+      // Step 6.26: never wait for ever. Coming back to the app, the camera could still be
+      // closing; opening it for live video then never finished: no camera, no session,
+      // and voice control stayed paused. After 8 s: photos instead (and the late camera,
+      // if it opens after all, is closed at once so it does not block the other one).
+      final opening = StreamCamera.open();
       try {
-        return await StreamCamera.open();
+        return await opening.timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        debugPrint('Vision Assistant: live video camera did not open in 8 s, using photos');
+        unawaited(opening.then((late) => late.dispose(), onError: (_) {}));
       } catch (e) {
         debugPrint('Vision Assistant: live video could not start ($e), using photos');
       }
@@ -152,7 +160,7 @@ class StreamCamera extends PhoneCamera {
   bool _closed = false;
   Timer? _retry;
 
-  static const _retryAfter = Duration(seconds: 5);
+  int _failures = 0; // step 6.22: waits longer and longer when the network blocks live video
 
   static Future<StreamCamera> open() async {
     final stream = await navigator.mediaDevices.getUserMedia({
@@ -266,6 +274,7 @@ class StreamCamera extends PhoneCamera {
       peer.onConnectionState = (state) {
         if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           _streaming.value = true;
+          _failures = 0;
         } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
@@ -294,16 +303,22 @@ class StreamCamera extends PhoneCamera {
       if (_closed || !identical(peer, _peer)) return;
       await peer.setRemoteDescription(RTCSessionDescription(answer['sdp'] as String?, answer['type'] as String?));
     } catch (e) {
-      debugPrint('Vision Assistant: live video not sent ($e), trying again in ${_retryAfter.inSeconds} s');
+      debugPrint('Vision Assistant: live video not sent ($e)');
       _streaming.value = false;
       _retryLater();
     }
   }
 
+  /// 5 s, 10 s, 20 s, 40 s, then every minute. Some networks (a university Wi-Fi) let the
+  /// photos through but block live video: the camera and the photos keep working, and the
+  /// phone does not rebuild a connection every few seconds for nothing.
   void _retryLater() {
     if (_closed) return;
     _retry?.cancel();
-    _retry = Timer(_retryAfter, () => unawaited(_connect()));
+    final seconds = _failures >= 4 ? 60 : 5 << _failures; // 5, 10, 20, 40, 60
+    _failures++;
+    debugPrint('Vision Assistant: live video, next try in $seconds s');
+    _retry = Timer(Duration(seconds: seconds), () => unawaited(_connect()));
   }
 
   Future<void> _closePeer() async {
