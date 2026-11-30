@@ -27,6 +27,10 @@ INTENTS = {
     "far": ["how far", "how close", "distance", "far from me",
             "بعيد", "قريب", "بعد", "مسافه", "كم متر",
             "loin", "distance", "près", "pres", "combien de metres", "combien de mètres"],
+    # Step 4.5c: nav_v2 tells a closed door from an open one, so this question can be answered.
+    "door_state": ["open", "opened", "closed", "shut", "ajar",
+                   "مفتوح", "مفتوحه", "فاتح", "فتحان", "مسكر", "مسكره", "مغلق", "مقفل", "مبلوع",
+                   "ouverte", "ouvert", "fermee", "ferme", "entrouverte"],
     "where": ["where", "وين", "اين", "أين", "فين", "où", "ou est", "ou se"],
     "safe": ["safe", "can i walk", "can i go", "walk", "clear", "danger",
              "امشي", "فيني", "فيي", "امان", "آمن", "خطر",
@@ -56,6 +60,14 @@ OBJECT_WORDS = {
     "cone": ["cone", "مخروط", "cône", "cone"],
     "couch": ["couch", "sofa", "كنبه", "كنباي", "canapé", "canape"],
     "sign": ["sign", "لافته", "يافطه", "panneau"],
+}
+
+# Step 4.5c: "is the door open or closed?"
+DOOR_STATE = {
+    "door":           {"en": "The door is closed", "ar": "الباب مسكّر", "fr": "La porte est fermée"},
+    "door-open":      {"en": "The door is open", "ar": "الباب مفتوح", "fr": "La porte est ouverte"},
+    "door-half-open": {"en": "The door is half open", "ar": "الباب نص مفتوح",
+                       "fr": "La porte est entrouverte"},
 }
 
 # "The door is on your right, about 3 meters."
@@ -171,6 +183,9 @@ def understand(question: str):
         return "read", None                 # a paper, a menu, a label: read the whole photo
     if has_word(q, [normalize(w) for w in INTENTS["sign"]]):
         return "sign", None
+    # Step 4.5c: "is the door open?" - only when a door is actually named.
+    if wanted == "door" and has_word(q, [normalize(w) for w in INTENTS["door_state"]]):
+        return "door_state", "door"
     # "safe" first: "فيني امشي" (can I walk) contains "فين" (where), and it is a safe question.
     if has_word(q, [normalize(w) for w in INTENTS["safe"]]):
         return "safe", None
@@ -186,6 +201,13 @@ def understand(question: str):
     if has_word(q, [normalize(w) for w in INTENTS["describe"]]) or wanted:
         return "describe", None
     return None, None
+
+
+def matching(objects, wanted):
+    """Step 4.5c: asking for "the door" also means an open or a half-open one."""
+    if wanted == "door":
+        return [o for o in objects if o["name"].startswith("door")]
+    return [o for o in objects if o["name"] == wanted]
 
 
 def towards(box):
@@ -307,7 +329,7 @@ def _answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pa
         return SIGN_SAYS[lang].format(sign_text) if sign_text else SIGN_UNREADABLE[lang]
 
     if intent == "where":
-        found = [o for o in objects if o["name"] == wanted]
+        found = matching(objects, wanted)
         if not found:
             if lang == "fr":
                 thing = detector.NAMES["fr"][wanted][0]
@@ -324,7 +346,7 @@ def _answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pa
     if intent == "far":                     # step 4.16
         if not wanted:
             return NOTHING_BEFORE[lang]
-        found = [o for o in objects if o["name"] == wanted]
+        found = matching(objects, wanted)
         if not found:
             thing = detector.NAMES["fr"][wanted][0] if lang == "fr" else detector.ONE[lang][wanted]
             return NOT_FOUND[lang].format(thing=thing)
@@ -333,6 +355,14 @@ def _answer(intent, wanted, objects, alert, sign_text, lang, remembered=None, pa
             return NO_DISTANCE[lang]
         return HOW_FAR[lang].format(thing=the(wanted, lang),
                                     d=detector.distance_text(nearest["distance_m"], lang))
+
+    if intent == "door_state":              # step 4.5c
+        doors = matching(objects, "door")
+        if not doors:
+            thing = detector.NAMES["fr"]["door"][0] if lang == "fr" else detector.ONE[lang]["door"]
+            return NOT_FOUND[lang].format(thing=thing)
+        near = min(doors, key=lambda o: o["distance_m"] if o["distance_m"] is not None else 99)
+        return DOOR_STATE[near["name"]][lang] + in_steps(near["distance_m"], lang) + "."
 
     if intent == "people":                  # step 4.14
         return people_answer([o for o in objects if o["name"] == "person"], lang)
